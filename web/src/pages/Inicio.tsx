@@ -8,15 +8,15 @@ import { ErrorBox, Loading, PageTitle } from "../components/ui";
 import { PeriodPicker } from "../components/PeriodPicker";
 import { Dica } from "../components/Dica";
 
-type Valores = { vendas: number; estornos: number; pedidos: number; itens: number; custo: number; marketing: number; lucro: number };
+type Valores = { vendas: number; estornos: number; pedidos: number; itens: number; custo: number; marketing: number; ia: number; lucro: number };
 type Loja = { store: string; nome: string; atual: Valores; anterior: Valores };
 type Dados = { lojas: Loja[]; atualizado_em: string | null };
 
 const somar = (l: Valores[]): Valores =>
   l.reduce((a, b) => ({
     vendas: a.vendas + +b.vendas, estornos: a.estornos + +b.estornos, pedidos: a.pedidos + +b.pedidos, itens: a.itens + +b.itens,
-    custo: a.custo + +b.custo, marketing: a.marketing + +b.marketing, lucro: a.lucro + +b.lucro,
-  }), { vendas: 0, estornos: 0, pedidos: 0, itens: 0, custo: 0, marketing: 0, lucro: 0 });
+    custo: a.custo + +b.custo, marketing: a.marketing + +b.marketing, ia: a.ia + +(b.ia ?? 0), lucro: a.lucro + +b.lucro,
+  }), { vendas: 0, estornos: 0, pedidos: 0, itens: 0, custo: 0, marketing: 0, ia: 0, lucro: 0 });
 
 type Tom = "neutro" | "bom" | "ruim" | "aphago" | "abrasso";
 const TOM: Record<Tom, string> = {
@@ -52,7 +52,7 @@ const AJUDA = {
   vendido: "Pedidos pagos no dia do pedido, menos os estornos feitos no período (no dia em que aconteceram).",
   pedidos: "Pedidos pagos no período e, entre parênteses, a quantidade de itens vendidos.",
   marketing: "Meta + imposto do Meta (13,82%) + Google + outras plataformas + e-mail + push + outros custos cadastrados em Ajustes.",
-  lucro: "Vendas − custo dos produtos − marketing (já com o imposto do Meta) − gateway (3,5%) − apps (5%) − imposto (14% do lucro bruto).",
+  lucro: "Vendas − custo dos produtos − marketing (já com o imposto do Meta) − custo de IA − gateway (3,5%) − apps (5%) − imposto (14% do lucro bruto).\nIA: gerações do dia × custo por geração; hoje é atualizado na hora e o dia fechado não muda mais.",
 };
 
 /** As quatro métricas em duas colunas. */
@@ -90,17 +90,6 @@ export function Inicio() {
       {!d && !state.error && <Loading />}
       {d && (
         <>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {d.lojas.map((l) => (
-              <section key={l.store} aria-labelledby={`loja-${l.store}`} style={ACCENT[l.store]} className="rounded-[24px] border border-line bg-white p-4 sm:p-6">
-                <h2 id={`loja-${l.store}`} className="m-0 mb-4 flex items-center gap-2 text-xl font-extrabold">
-                  <span aria-hidden="true" className="h-3 w-3 rounded-full bg-roxo" />
-                  {l.nome}
-                </h2>
-                <Metricas a={l.atual} p={l.anterior} />
-              </section>
-            ))}
-          </div>
           <section aria-labelledby="total" className="rounded-[24px] border border-line bg-white p-4 sm:p-6">
             <h2 id="total" className="m-0 text-xl font-extrabold">Resumo (total)</h2>
             <p className="mb-4 mt-1 text-sm text-muted">{d.lojas.map((l) => l.nome).join(" + ")} · pedidos pagos</p>
@@ -118,6 +107,17 @@ export function Inicio() {
               ))}
             </div>
           </section>
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {d.lojas.map((l) => (
+              <section key={l.store} aria-labelledby={`loja-${l.store}`} style={ACCENT[l.store]} className="rounded-[24px] border border-line bg-white p-4 sm:p-6">
+                <h2 id={`loja-${l.store}`} className="m-0 mb-4 flex items-center gap-2 text-xl font-extrabold">
+                  <span aria-hidden="true" className="h-3 w-3 rounded-full bg-roxo" />
+                  {l.nome}
+                </h2>
+                <Metricas a={l.atual} p={l.anterior} />
+              </section>
+            ))}
+          </div>
           <p className="m-0 text-xs text-muted">
             Passe o mouse ou toque no (?) para ver como cada número é calculado.
             {d.atualizado_em && ` Vendas atualizadas às ${new Date(d.atualizado_em).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}.`}

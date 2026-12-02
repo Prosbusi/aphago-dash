@@ -128,6 +128,22 @@ export function Layout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
   const { session, pode, isAdmin } = useAuth();
+
+  // Ao abrir o Pharol (atalho do celular, favorito ou aba restaurada), o administrador começa no Início
+  // quando a página aberta é uma tela de entrada (Resumo ou Visão geral da loja). Links para outras telas são respeitados.
+  useEffect(() => {
+    let jaAbriu = false;
+    try {
+      jaAbriu = sessionStorage.getItem("pharol-aberto") === "1";
+      sessionStorage.setItem("pharol-aberto", "1");
+    } catch {
+      /* sem armazenamento: trata como primeira abertura */
+    }
+    const entrada = pathname === "/" || pathname === "/geral" || LOJAS.some((l) => pathname === `/${l.id}`);
+    if (!jaAbriu && isAdmin && entrada) navigate("/geral/inicio", { replace: true });
+    // só na abertura
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [pendentes, setPendentes] = useState(0);
   const [gaveta, setGaveta] = useState(false);
   useEffect(() => {
