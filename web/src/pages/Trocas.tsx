@@ -44,6 +44,13 @@ const STATUS: Record<Status, { nome: string; cls: string }> = {
   concluida: { nome: "Concluída", cls: "border-bom/30 bg-[#E3F4EA] text-bom" },
 };
 const SOLUCAO: Record<Solucao, string> = { troca: "Troca de tamanho/modelo", reenvio: "Reenvio", reembolso: "Reembolso" };
+const OPCOES: { id: Solucao; nome: string; desc: string }[] = [
+  { id: "troca", nome: "Troca de tamanho/modelo", desc: "Novo pedido de R$ 0 com o tamanho ou modelo escolhido." },
+  { id: "reenvio", nome: "Reenvio", desc: "Novo pedido de R$ 0 com a mesma peça (defeito, erro, avaria)." },
+  { id: "reembolso", nome: "Reembolso", desc: "Estorno total ou parcial no pedido original." },
+];
+const linkBase = "font-semibold underline decoration-line underline-offset-4 hover:decoration-current disabled:opacity-60";
+const linkCls = `${linkBase} text-body`;
 const ABERTAS: Status[] = ["nova", "analise", "aprovada"];
 const FILTROS: { id: string; nome: string; status: Status[] | null }[] = [
   { id: "abertas", nome: "Abertas", status: ABERTAS },
@@ -434,54 +441,98 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
         </div>
       </div>
 
-      {/* Decisão */}
-      <div className="rounded-2xl border border-line bg-ground p-4">
-        <h3 className="m-0 text-sm font-extrabold">Resolver</h3>
-        {resolvida ? (
-          <p className="m-0 mt-2 text-sm">
-            {t.novo_pedido_numero && <>Pedido de {solucao === "troca" ? "troca" : "reenvio"} criado: <b>{t.novo_pedido_numero}</b>{" "}
-              <a className="underline" href={linkPedido(t.store, t.novo_pedido_id!)} target="_blank" rel="noreferrer">ver na Shopify ↗</a></>}
-            {t.reembolso_valor != null && <>Reembolsado: <b>{money2(t.reembolso_valor)}</b></>}
-          </p>
-        ) : (
-          <>
-            <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
-              <span className="font-bold text-muted">Solução:</span>
-              {(Object.keys(SOLUCAO) as Solucao[]).map((s) => (
-                <Chip key={s} ativo={solucao === s} onClick={() => atualizar({ solucao: s })}>{SOLUCAO[s]}</Chip>
-              ))}
+      {/* Resolver: passo 1 escolhe a solução, passo 2 executa na Shopify */}
+      <section aria-labelledby="resolver" className="overflow-hidden rounded-2xl border-2 border-roxo/40 bg-white">
+        <div className="flex flex-wrap items-center justify-between gap-2 bg-roxo-claro/50 px-5 py-3">
+          <h3 id="resolver" className="m-0 text-[16px] font-extrabold">Resolver esta solicitação</h3>
+          <span className="text-[12px] font-semibold text-body">
+            {resolvida ? "Resolvida" : fechada ? (t.status === "recusada" ? "Recusada" : "Concluída sem ação na Shopify") : "Escolha a solução e finalize"}
+          </span>
+        </div>
+        <div className="p-5">
+          {resolvida ? (
+            <div className="flex items-center gap-3 rounded-xl bg-[#E3F4EA] px-4 py-3 text-sm">
+              <span aria-hidden="true" className="text-lg">✓</span>
+              <span>
+                {t.novo_pedido_numero && <>Pedido de {solucao === "troca" ? "troca" : "reenvio"} criado: <b>{t.novo_pedido_numero}</b>{" "}
+                  <a className="underline" href={linkPedido(t.store, t.novo_pedido_id!)} target="_blank" rel="noreferrer">ver na Shopify ↗</a></>}
+                {t.reembolso_valor != null && <>Reembolsado: <b>{money2(t.reembolso_valor)}</b> no pedido {t.order_number}</>}
+              </span>
             </div>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {t.status === "nova" && <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Colocar em análise</button>}
-              {!fechada && t.status !== "aprovada" && <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "aprovada" }, "Solicitação aprovada.")}>Aprovar</button>}
-              {solucao !== "reembolso" && !fechada && (
-                <button type="button" className={btnPrim} disabled={ocupado} onClick={criarPedido}>Criar pedido de {solucao === "troca" ? "troca" : "reenvio"} na Shopify</button>
-              )}
-              {solucao === "reembolso" && !fechada && !reembolso && (
-                <button type="button" className={btnPrim} disabled={ocupado} onClick={previaReembolso}>Reembolsar…</button>
-              )}
-              {!fechada && <button type="button" className={btnSec} disabled={ocupado} onClick={() => { if (window.confirm("Recusar esta solicitação? Lembre de escrever o motivo na resposta para o cliente.")) atualizar({ status: "recusada" }); }}>Recusar</button>}
-              {!fechada && <button type="button" className={btnSec} disabled={ocupado} title="Resolvido fora do Pharol" onClick={() => atualizar({ status: "concluida" }, "Marcada como concluída.")}>Marcar como concluída</button>}
-              {fechada && <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Reabrir</button>}
+          ) : fechada ? (
+            <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
+              <span className="text-muted">{t.status === "recusada" ? "Esta solicitação foi recusada." : "Marcada como concluída fora do Pharol."}</span>
+              <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Reabrir</button>
             </div>
-            {reembolso && (
-              <div className="mt-3 flex flex-wrap items-end gap-3 rounded-xl border border-line bg-white p-3 text-sm">
-                <label className="flex flex-col gap-1 font-bold text-muted">
-                  Valor a estornar (máx. {money2(reembolso.total)})
-                  <input className={`${inputCls} w-36 font-normal`} inputMode="decimal" value={reembolso.valor} onChange={(e) => setReembolso({ ...reembolso, valor: e.target.value })} />
-                </label>
-                <label className="flex items-center gap-2 pb-2 font-semibold">
-                  <input type="checkbox" checked={reembolso.notificar} onChange={(e) => setReembolso({ ...reembolso, notificar: e.target.checked })} />
-                  Avisar o cliente por e-mail (Shopify)
-                </label>
-                <button type="button" className={btnPrim} disabled={ocupado} onClick={reembolsar}>Confirmar reembolso</button>
-                <button type="button" className={btnSec} disabled={ocupado} onClick={() => setReembolso(null)}>Cancelar</button>
-                <p className="m-0 w-full text-[12px] text-muted">O valor sugerido é o que a Shopify calcula para estes itens (sem frete). O estorno sai pelo mesmo meio de pagamento do pedido.</p>
+          ) : (
+            <>
+              <p className="m-0 text-[13px] font-extrabold text-muted">1. Como vamos resolver?</p>
+              <div role="radiogroup" aria-label="Solução" className="mt-2 grid gap-2 sm:grid-cols-3">
+                {OPCOES.map((o) => {
+                  const on = solucao === o.id;
+                  return (
+                    <button
+                      key={o.id}
+                      type="button"
+                      role="radio"
+                      aria-checked={on}
+                      disabled={ocupado}
+                      onClick={() => !on && atualizar({ solucao: o.id })}
+                      className={`flex items-start gap-2.5 rounded-xl border-2 p-3 text-left transition ${on ? "border-roxo bg-roxo-claro/40" : "border-line bg-white hover:border-roxo/40"}`}
+                    >
+                      <span aria-hidden="true" className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${on ? "border-roxo" : "border-line"}`}>
+                        {on && <span className="h-2 w-2 rounded-full bg-roxo" />}
+                      </span>
+                      <span>
+                        <span className="block text-sm font-extrabold">{o.nome}</span>
+                        <span className="mt-0.5 block text-[12px] leading-snug text-muted">{o.desc}</span>
+                        {t.solucao_pedida === o.id && <span className="mt-1 inline-block rounded-full bg-sol/60 px-2 py-px text-[11px] font-bold">o cliente pediu</span>}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
-            )}
-          </>
-        )}
-      </div>
+
+              <p className="m-0 mt-5 text-[13px] font-extrabold text-muted">2. Finalizar</p>
+              {solucao !== "reembolso" ? (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={criarPedido}>
+                    Criar pedido de {solucao === "troca" ? "troca" : "reenvio"} na Shopify
+                  </button>
+                  <span className="text-[12px] text-muted">Pedido de R$ 0 com a mesma personalização e endereço. A solicitação fica concluída.</span>
+                </div>
+              ) : !reembolso ? (
+                <div className="mt-2 flex flex-wrap items-center gap-3">
+                  <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={previaReembolso}>Calcular reembolso…</button>
+                  <span className="text-[12px] text-muted">Mostra o valor sugerido pela Shopify antes de estornar.</span>
+                </div>
+              ) : (
+                <div className="mt-2 flex flex-wrap items-end gap-3 rounded-xl border border-line bg-ground p-3 text-sm">
+                  <label className="flex flex-col gap-1 font-bold text-muted">
+                    Valor a estornar (máx. {money2(reembolso.total)})
+                    <input className={`${inputCls} w-36 font-normal`} inputMode="decimal" value={reembolso.valor} onChange={(e) => setReembolso({ ...reembolso, valor: e.target.value })} />
+                  </label>
+                  <label className="flex items-center gap-2 pb-2 font-semibold">
+                    <input type="checkbox" checked={reembolso.notificar} onChange={(e) => setReembolso({ ...reembolso, notificar: e.target.checked })} />
+                    Avisar o cliente por e-mail (Shopify)
+                  </label>
+                  <button type="button" className={btnPrim} disabled={ocupado} onClick={reembolsar}>Confirmar reembolso</button>
+                  <button type="button" className={btnSec} disabled={ocupado} onClick={() => setReembolso(null)}>Cancelar</button>
+                  <p className="m-0 w-full text-[12px] text-muted">O valor sugerido é o que a Shopify calcula para estes itens (sem frete). O estorno sai pelo mesmo meio de pagamento do pedido.</p>
+                </div>
+              )}
+
+              <div className="mt-5 flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-line pt-3 text-[13px]">
+                <span className="font-bold text-muted">Andamento:</span>
+                {t.status === "nova" && <button type="button" className={linkCls} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Colocar em análise</button>}
+                {t.status !== "aprovada" && <button type="button" className={linkCls} disabled={ocupado} onClick={() => atualizar({ status: "aprovada" }, "Solicitação aprovada.")}>Aprovar (resolver depois)</button>}
+                <button type="button" className={linkCls} disabled={ocupado} title="Resolvido fora do Pharol" onClick={() => atualizar({ status: "concluida" }, "Marcada como concluída.")}>Concluir sem ação na Shopify</button>
+                <button type="button" className={`${linkBase} text-ruim`} disabled={ocupado} onClick={() => { if (window.confirm("Recusar esta solicitação? Lembre de escrever o motivo na resposta para o cliente.")) atualizar({ status: "recusada" }); }}>Recusar</button>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
 
       <div className="grid gap-4 md:grid-cols-2">
         <div>
