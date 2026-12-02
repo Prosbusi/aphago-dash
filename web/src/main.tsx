@@ -27,6 +27,7 @@ import { Ideias } from "./pages/time/Ideias";
 import { GrokConfig } from "./pages/time/Grok";
 import { Utms } from "./pages/Utms";
 import { Comunicacao } from "./pages/Comunicacao";
+import { Trocas } from "./pages/Trocas";
 
 /** Tela inicial: o administrador cai no Início; os demais, no Resumo (ou na primeira tela liberada). */
 function Entrada() {
@@ -70,6 +71,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
               <Route path=":store/cupons" element={<LojaValida><Cupons /></LojaValida>} />
               <Route path=":store/ia" element={<LojaValida><GastosIA /></LojaValida>} />
               <Route path=":store/lancamentos" element={<LojaValida><Lancamentos /></LojaValida>} />
+              <Route path=":store/trocas" element={<LojaValida><Trocas /></LojaValida>} />
               <Route path=":store/comunicacao/:canal" element={<LojaValida><Comunicacao /></LojaValida>} />
               <Route path="*" element={<Entrada />} />
             </Route>

@@ -67,6 +67,7 @@ export function montarMenu(loja: StoreId, pendentes: number): { principal: Grupo
       {
         titulo: "Relacionamento",
         itens: [
+          { label: "Trocas", icone: "trocas", to: `${L}/trocas`, chave: `${loja}:trocas` },
           { label: "Atendimento", icone: "atendimento", emBreve: true },
           { label: "Influenciadoras", icone: "influencer", emBreve: true },
         ],
