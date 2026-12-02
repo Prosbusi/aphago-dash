@@ -13,7 +13,7 @@ export type Modelo = { id: string; nome: string; posicao: number; letra: string 
 export type Produto = {
   id: string; marca: "AP" | "AB"; codigo: string | null; nome: string; descricao: string; imagens: string[];
   modelos: string[]; cores: string[]; checks: string[]; colecao_id: string | null; prazo: string | null;
-  cancelado: boolean; shopify_product_id: string | null; created_at: string;
+  cancelado: boolean; shopify_product_id: string | null; created_at: string; concluido_em: string | null;
 };
 export type Ideia = {
   id: string; marca: "AP" | "AB" | "BOTH"; titulo: string; resumo: string; descricao: string; imagens: string[]; temas: string[];

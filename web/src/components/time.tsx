@@ -138,3 +138,10 @@ export function Chip({ ativo, onClick, children, title, destaque = false }: { at
     </button>
   );
 }
+
+/** Leva a tela até o formulário assim que ele abre (o clique pode ter sido lá embaixo na lista). */
+export function NaTela({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => { ref.current?.scrollIntoView({ behavior: "smooth", block: "start" }); }, []);
+  return <div ref={ref} className="scroll-mt-4">{children}</div>;
+}

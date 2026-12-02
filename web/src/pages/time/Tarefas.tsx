@@ -4,7 +4,7 @@ import { supabase } from "../../lib/supabase";
 import { dec, num } from "../../lib/format";
 import { avisar, dataCurta, emailAtual, numerosPorPessoa, ordenarPorPrazo, statusPrazo, useTabela, CORES_ETIQUETA, type Etiqueta, type Pessoa, type Tarefa } from "../../lib/time";
 import { Card, Empty, ErrorBox, Loading, PageTitle } from "../../components/ui";
-import { CampoImagens, Chip, EtiquetaTag, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
+import { CampoImagens, NaTela, Chip, EtiquetaTag, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
 
 type Rascunho = { id?: string; titulo: string; descricao: string; pessoa_id: string; prazo: string; link: string; etiquetas: string[]; imagens: string[] };
 const vazio = (pessoa = ""): Rascunho => ({ titulo: "", descricao: "", pessoa_id: pessoa, prazo: "", link: "", etiquetas: [], imagens: [] });
@@ -56,10 +56,12 @@ export function Tarefas() {
       {!erro && (!pessoas.data || !tarefas.data) && <Loading />}
 
       {form && pessoas.data && (
-        <FormTarefa
-          inicial={form} pessoas={ativos} etiquetas={etiquetas.data ?? []} email={emailAtual(session.user.email)}
-          onEtiquetaNova={etiquetas.recarregar} onCancelar={() => setForm(null)} onSalvo={salvo}
-        />
+        <NaTela key={form.id ?? "novo"}>
+          <FormTarefa key={form.id ?? "novo"}
+            inicial={form} pessoas={ativos} etiquetas={etiquetas.data ?? []} email={emailAtual(session.user.email)}
+            onEtiquetaNova={etiquetas.recarregar} onCancelar={() => setForm(null)} onSalvo={salvo}
+          />
+        </NaTela>
       )}
 
       {pessoas.data && tarefas.data && (
