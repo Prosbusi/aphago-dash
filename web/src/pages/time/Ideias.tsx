@@ -1,9 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { Fragment, useState, type FormEvent } from "react";
 import { useAuth } from "../../auth";
 import { supabase } from "../../lib/supabase";
 import { dataCurta, emailAtual, useTabela, IDEIA_MARCAS, TEMAS, type Colecao, type Ideia, type Modelo, type Pessoa, type Produto } from "../../lib/time";
 import { Card, Empty, ErrorBox, Loading, PageTitle } from "../../components/ui";
-import { CampoImagens, Chip, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
+import { CampoImagens, NaTela, Chip, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
 import { FormProduto, produtoVazio } from "./Produtos";
 import { ACCENT } from "../../components/Layout";
 
@@ -25,6 +25,7 @@ export function Ideias() {
   const [form, setForm] = useState<Rascunho | null>(null);
   const [converter, setConverter] = useState<Ideia | null>(null);
   const [tema, setTema] = useState("todos");
+  const [viraram, setViraram] = useState(false);
   const [aba, setAba] = useState<"AP" | "AB">("AP");
   const loja = LOJAS.find((l) => l.marca === aba)!;
   const [recado, setRecado] = useState<Recado>(null);
@@ -32,7 +33,10 @@ export function Ideias() {
   const erro = ideias.error || produtos.error || modelos.error || colecoes.error || pessoas.error;
   const todosTemas = [...new Set([...TEMAS, ...(ideias.data ?? []).flatMap((i) => i.temas)])];
   // ideias "Ambas" aparecem nas duas abas
-  const daLoja = (ideias.data ?? []).filter((i) => i.marca === aba || i.marca === "BOTH");
+  const daLojaTodas = (ideias.data ?? []).filter((i) => i.marca === aba || i.marca === "BOTH");
+  // as que já viraram produto ficam guardadas numa visão separada
+  const nViraram = daLojaTodas.filter((i) => i.produto_id).length;
+  const daLoja = daLojaTodas.filter((i) => !!i.produto_id === viraram);
   const lista = daLoja.filter((i) => tema === "todos" || i.temas.includes(tema));
 
   const pronto = (texto: string, tipo: "ok" | "aviso" = "ok") => {
@@ -49,21 +53,14 @@ export function Ideias() {
       <RecadoBox recado={recado} onFechar={() => setRecado(null)} />
       {erro && <ErrorBox message={erro} />}
 
-      {form && <FormIdeia inicial={form} temas={todosTemas} onCancelar={() => setForm(null)} onSalvo={pronto} />}
-      {converter && modelos.data && colecoes.data && pessoas.data && (
-        <FormProduto
-          ideia={converter} modelos={modelos.data} colecoes={colecoes.data} pessoas={pessoas.data}
-          inicial={{ ...produtoVazio(), marca: converter.marca === "AB" ? "AB" : "AP", nome: tituloDe(converter), descricao: resumoDe(converter) || converter.descricao, imagens: [...converter.imagens] }}
-          onModeloNovo={modelos.recarregar} onCancelar={() => setConverter(null)} onSalvo={pronto}
-        />
-      )}
+      {form && !form.id && <NaTela><FormIdeia inicial={form} temas={todosTemas} onCancelar={() => setForm(null)} onSalvo={pronto} /></NaTela>}
 
       {!erro && !ideias.data && <Loading />}
       {ideias.data && (
         <div style={ACCENT[loja.area]} className="flex flex-col gap-4">
           <div role="tablist" aria-label="Loja" className="flex gap-2">
             {LOJAS.map((l) => {
-              const n = (ideias.data ?? []).filter((i) => i.marca === l.marca || i.marca === "BOTH").length;
+              const n = (ideias.data ?? []).filter((i) => (i.marca === l.marca || i.marca === "BOTH") && !i.produto_id).length;
               return (
                 <button key={l.marca} role="tab" type="button" aria-selected={aba === l.marca} style={ACCENT[l.area]}
                   onClick={() => { setAba(l.marca); setTema("todos"); }}
@@ -74,19 +71,38 @@ export function Ideias() {
             })}
           </div>
           <div className="flex flex-wrap gap-2">
+            <Chip destaque ativo={!viraram} onClick={() => { setViraram(false); setTema("todos"); }}>Em aberto · {daLojaTodas.length - nViraram}</Chip>
+            <Chip destaque ativo={viraram} onClick={() => { setViraram(true); setTema("todos"); }}>Viraram produto · {nViraram}</Chip>
+          </div>
+          <div className="flex flex-wrap gap-2">
             <Chip destaque ativo={tema === "todos"} onClick={() => setTema("todos")}>Todas · {daLoja.length}</Chip>
             {todosTemas.map((t) => {
               const n = daLoja.filter((i) => i.temas.includes(t)).length;
               return n > 0 ? <Chip destaque key={t} ativo={tema === t} onClick={() => setTema(t)}>{t} · {n}</Chip> : null;
             })}
           </div>
-          {lista.length === 0 ? <Card><Empty>Nenhuma ideia ainda.</Empty></Card> : (
+          {lista.length === 0 ? <Card><Empty>{viraram ? "Nenhuma ideia virou produto ainda." : "Nenhuma ideia em aberto."}</Empty></Card> : (
             <div className="flex flex-col gap-3">
               {lista.map((i) => (
-                <CartaoIdeia key={i.id} i={i} prod={(produtos.data ?? []).find((p) => p.id === i.produto_id)}
-                  onVirar={() => { setForm(null); setConverter(i); }}
-                  onEditar={() => { setConverter(null); setForm({ id: i.id, marca: i.marca, titulo: tituloDe(i), resumo: resumoDe(i), descricao: i.titulo ? i.descricao : "", imagens: i.imagens, temas: i.temas }); }}
-                  onApagado={() => pronto("Ideia apagada.")} />
+                <Fragment key={i.id}>
+                  <CartaoIdeia i={i} prod={(produtos.data ?? []).find((p) => p.id === i.produto_id)}
+                    onVirar={() => { setForm(null); setConverter(i); }}
+                    onEditar={() => { setConverter(null); setForm({ id: i.id, marca: i.marca, titulo: tituloDe(i), resumo: resumoDe(i), descricao: i.titulo ? i.descricao : "", imagens: i.imagens, temas: i.temas }); }}
+                    onApagado={() => pronto("Ideia apagada.")} />
+                  {/* formulários abrem logo abaixo do card clicado, não no topo da página */}
+                  {converter?.id === i.id && (
+                    <NaTela>
+                      {modelos.data && colecoes.data && pessoas.data ? (
+                        <FormProduto
+                          ideia={converter} modelos={modelos.data} colecoes={colecoes.data} pessoas={pessoas.data}
+                          inicial={{ ...produtoVazio(), marca: converter.marca === "AB" ? "AB" : "AP", nome: tituloDe(converter), descricao: resumoDe(converter) || converter.descricao, imagens: [...converter.imagens] }}
+                          onModeloNovo={modelos.recarregar} onCancelar={() => setConverter(null)} onSalvo={pronto}
+                        />
+                      ) : <Loading />}
+                    </NaTela>
+                  )}
+                  {form?.id === i.id && <NaTela><FormIdeia inicial={form} temas={todosTemas} onCancelar={() => setForm(null)} onSalvo={pronto} /></NaTela>}
+                </Fragment>
               ))}
             </div>
           )}

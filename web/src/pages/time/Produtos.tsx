@@ -8,7 +8,7 @@ import {
 } from "../../lib/time";
 import { Card, Empty, ErrorBox, Loading, PageTitle } from "../../components/ui";
 import { GrokPainel } from "./Grok";
-import { CampoImagens, Chip, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
+import { CampoImagens, NaTela, Chip, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
 
 type Rascunho = {
   id?: string; marca: "AP" | "AB"; nome: string; descricao: string; imagens: string[];
@@ -24,14 +24,19 @@ export function Produtos() {
   const [colecao, setColecao] = useState("todas");
   const [marca, setMarca] = useState<"todas" | "AP" | "AB">("todas");
   const [cancelados, setCancelados] = useState(false);
+  const [aba, setAba] = useState<"pendentes" | "concluidos">("pendentes");
   const [form, setForm] = useState<Rascunho | null>(null);
   const [recado, setRecado] = useState<Recado>(null);
   const [novaColecao, setNovaColecao] = useState<string | null>(null);
 
   const erro = produtos.error || modelos.error || colecoes.error || pessoas.error;
-  const lista = (produtos.data ?? []).filter((p) =>
+  const filtrados = (produtos.data ?? []).filter((p) =>
     (colecao === "todas" || (colecao === "single" ? !p.colecao_id : p.colecao_id === colecao)) &&
     (marca === "todas" || p.marca === marca) && (cancelados || !p.cancelado));
+  const pendentes = filtrados.filter((p) => !p.concluido_em);
+  // concluídos: o mais recente primeiro
+  const concluidos = filtrados.filter((p) => p.concluido_em).sort((a, b) => (b.concluido_em ?? "").localeCompare(a.concluido_em ?? ""));
+  const lista = aba === "pendentes" ? pendentes : concluidos;
 
   const criarColecao = async (e: FormEvent) => {
     e.preventDefault();
@@ -53,13 +58,23 @@ export function Produtos() {
       {erro && <ErrorBox message={erro} />}
 
       {form && modelos.data && colecoes.data && pessoas.data && (
-        <FormProduto inicial={form} modelos={modelos.data} colecoes={colecoes.data} pessoas={pessoas.data}
-          onModeloNovo={modelos.recarregar} onCancelar={() => setForm(null)} onSalvo={salvo} />
+        <NaTela key={form.id ?? "novo"}>
+          <FormProduto key={form.id ?? "novo"} inicial={form} modelos={modelos.data} colecoes={colecoes.data} pessoas={pessoas.data}
+            onModeloNovo={modelos.recarregar} onCancelar={() => setForm(null)} onSalvo={salvo} />
+        </NaTela>
       )}
 
       {!erro && (!produtos.data || !modelos.data || !colecoes.data) && <Loading />}
       {produtos.data && modelos.data && colecoes.data && (
         <>
+          <div role="tablist" aria-label="Situação" className="flex gap-2">
+            {([["pendentes", "Pendentes", pendentes.length], ["concluidos", "Concluídos", concluidos.length]] as const).map(([k, nome, n]) => (
+              <button key={k} role="tab" type="button" aria-selected={aba === k} onClick={() => setAba(k)}
+                className={`min-h-11 rounded-xl px-5 text-sm font-bold ${aba === k ? "bg-roxo text-white" : "border border-line bg-white text-roxo-texto hover:bg-roxo-claro/40"}`}>
+                {nome} · {num(n)}
+              </button>
+            ))}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <Chip ativo={colecao === "todas"} onClick={() => setColecao("todas")}>Todos os produtos</Chip>
             {colecoes.data.map((c) => <Chip key={c.id} ativo={colecao === c.id} onClick={() => setColecao(c.id)}>{c.nome}</Chip>)}
@@ -82,7 +97,7 @@ export function Produtos() {
             </label>
           </div>
 
-          {lista.length === 0 ? <Card><Empty>Nenhum produto aqui.</Empty></Card> : (
+          {lista.length === 0 ? <Card><Empty>{aba === "pendentes" ? "Nenhum produto pendente aqui." : "Nenhum produto concluído ainda."}</Empty></Card> : (
             <div className="flex flex-col gap-3">
               {lista.map((p) => (
                 <CartaoProduto key={p.id} p={p} modelos={modelos.data!} colecoes={colecoes.data!}
@@ -107,7 +122,7 @@ function CartaoProduto({ p, modelos, colecoes, onTrocar, onRecarregar, onEditar,
   const [lancando, setLancando] = useState(false);
   const est = etapas(p.modelos, modelos);
   const feitas = est.filter((e) => etapaFeita(e, p.checks)).length;
-  const st = statusPrazo(p.prazo, feitas === est.length);
+  const st = statusPrazo(p.prazo, feitas === est.length || !!p.concluido_em);
   const col = colecoes.find((c) => c.id === p.colecao_id)?.nome;
 
   const salvarChecks = async (checks: string[]) => {
@@ -121,6 +136,14 @@ function CartaoProduto({ p, modelos, colecoes, onTrocar, onRecarregar, onEditar,
   const patch = async (campos: Partial<Produto>) => {
     const { error } = await supabase.from("produtos_criacao").update(campos).eq("id", p.id);
     if (error) setRecado({ tipo: "erro", texto: error.message }); onRecarregar();
+  };
+  // pode concluir com etapas em aberto: o checklist fica como está
+  const concluir = async (sim: boolean) => {
+    const { error } = await supabase.from("produtos_criacao").update({ concluido_em: sim ? new Date().toISOString() : null }).eq("id", p.id);
+    if (error) { setRecado({ tipo: "erro", texto: error.message }); return; }
+    const nome = p.codigo ? `${p.codigo} · ${p.nome}` : p.nome;
+    setRecado({ tipo: "ok", texto: sim ? `${nome} foi para Concluídos.` : `${nome} voltou para Pendentes.` });
+    onRecarregar();
   };
   const apagar = async () => {
     const { error } = await supabase.from("produtos_criacao").delete().eq("id", p.id);
@@ -141,7 +164,7 @@ function CartaoProduto({ p, modelos, colecoes, onTrocar, onRecarregar, onEditar,
         <span className="min-w-0 flex-auto">
           <span className={`block font-semibold ${p.cancelado ? "line-through" : ""}`}>{p.nome}</span>
           <span className="mt-0.5 block text-xs text-muted">
-            {MARCAS[p.marca]} · {col ?? "Sem coleção"}{p.prazo && ` · prazo ${dataCurta(p.prazo)}`}{p.cancelado && " · cancelado"}
+            {MARCAS[p.marca]} · {col ?? "Sem coleção"}{p.prazo && !p.concluido_em && ` · prazo ${dataCurta(p.prazo)}`}{p.concluido_em && ` · concluído em ${dataCurta(p.concluido_em.slice(0, 10))}`}{p.cancelado && " · cancelado"}
             {st === "atrasada" && <span className="ml-1.5 rounded-full bg-[#FBE0DD] px-2 py-0.5 text-[11px] font-bold text-ruim">Atrasado</span>}
           </span>
         </span>
@@ -200,6 +223,9 @@ function CartaoProduto({ p, modelos, colecoes, onTrocar, onRecarregar, onEditar,
           {p.codigo && !p.cancelado && <GrokPainel p={p} setRecado={setRecado} onRecarregar={onRecarregar} />}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btnSec} onClick={onEditar}>Editar</button>
+            {!p.cancelado && (p.concluido_em
+              ? <button type="button" className={btnSec} onClick={() => concluir(false)}>Voltar para pendentes</button>
+              : <button type="button" className={btnPrim} onClick={() => concluir(true)}>Concluído</button>)}
             <button type="button" className={btnSec} onClick={() => patch({ cancelado: !p.cancelado })}>{p.cancelado ? "Reativar" : "Cancelar produto"}</button>
             {confirmar
               ? <><button type="button" className="min-h-10 rounded-lg bg-ruim px-4 text-sm font-semibold text-white" onClick={apagar}>Confirmar</button><button type="button" className={btnSec} onClick={() => setConfirmar(false)}>Voltar</button></>
