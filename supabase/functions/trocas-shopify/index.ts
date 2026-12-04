@@ -1,7 +1,7 @@
 // trocas-shopify — botões da tela Trocas do Pharol (precisa de login; vale a regra de acesso por loja).
 // Corpo:
 //   { acao: "permissoes", store }          -> confere se o app da loja tem write_draft_orders e write_orders
-//   { acao: "pedido", id }                 -> cria o pedido de troca/reenvio (R$ 0) na Shopify
+//   { acao: "pedido", id }                 -> DESLIGADO: troca/reenvio são manuais (reembolso na INK antes)
 //   { acao: "previa_reembolso", id }       -> quanto a Shopify sugere estornar pelos itens da solicitação
 //   { acao: "reembolsar", id, valor, notificar } -> estorna o valor (até o sugerido) no pedido original
 // Pedido de troca: mesmo produto, a variante nova (se houver) e toda a personalização do item original
@@ -220,7 +220,9 @@ Deno.serve(async (req) => {
     const { data: ok } = await db.rpc("cupons_pode_ver", { p_store: t.store });
     if (ok !== true) return json({ error: "Sem acesso" }, 403);
 
-    if (b.acao === "pedido") return json(await criarPedido(t as Troca, quem));
+    // Troca/reenvio estão manuais (o reembolso na INK vem antes do pedido novo). Para religar: return json(await criarPedido(t as Troca, quem));
+    // (a versão publicada não inclui criarPedido; republicar este arquivo inteiro ao religar)
+    if (b.acao === "pedido") return json({ error: "Troca e reenvio estão sendo feitos à mão por enquanto. Use \"Marcar como feito\"." }, 400);
     if (b.acao === "previa_reembolso") {
       const s = await sugerido(await shopify(t.store), t as Troca);
       return json({ total: s.total, transacoes: s.transacoes.map((x) => ({ gateway: x.gateway, valor: x.valor })) });
