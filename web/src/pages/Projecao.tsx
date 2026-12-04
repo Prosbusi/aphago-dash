@@ -59,7 +59,7 @@ export function Projecao() {
 
   return (
     <>
-      <PageTitle title={`Projeção diária · ${nomeLoja(store)}`} sub={`Comparativo ${ano} vs ${anoAnt} · 7 dias atrás, hoje e 7 dias à frente, mesma data do ano anterior`} />
+      <PageTitle title={`Projeção diária · ${nomeLoja(store)}`} sub={`Comparativo ${ano} vs ${anoAnt} · 7 dias atrás, hoje e 7 dias à frente, mesmo dia da semana do ano anterior`} />
       {state.error && <ErrorBox message={state.error} />}
       {!state.data && !state.error && <Loading />}
       {state.data && <Conteudo d={state.data} ano={ano} anoAnt={anoAnt} />}
@@ -188,7 +188,8 @@ function Conteudo({ d, ano, anoAnt }: { d: Dados; ano: string; anoAnt: string })
             <li><strong>Lucro:</strong> vendas − custo dos produtos − marketing (já com o imposto do Meta) − custo de IA − gateway (3,5% das vendas) − apps (5% das vendas) − imposto (14% do lucro bruto). É a mesma conta do Início.</li>
             <li><strong>Custo de IA:</strong> gerações do dia × custo por geração (o mesmo da tela Gastos com IA). Hoje é atualizado na hora; o dia fechado não muda mais. Em {anoAnt} ainda não havia gerações.</li>
             <li><strong>Custo dos produtos:</strong> custo cadastrado em cada variante na Shopify × quantidade. Variantes apagadas ou sem custo recebem a mesma proporção custo/venda do dia.</li>
-            <li><strong>Projeção:</strong> vendas de {anoAnt} na mesma data × o ritmo dos últimos 7 dias (vendas de {ano} ÷ vendas de {anoAnt} no mesmo período).</li>
+            <li><strong>Comparação com {anoAnt}:</strong> cada dia é comparado com o mesmo dia da semana de 52 semanas antes (quinta com quinta), não com a mesma data. Assim a Black Friday cai com a Black Friday e os fins de semana com fins de semana.</li>
+            <li><strong>Projeção:</strong> vendas de {anoAnt} no mesmo dia da semana × o ritmo dos últimos 7 dias (vendas de {ano} ÷ vendas de {anoAnt} nos mesmos dias da semana).</li>
             <li><strong>ROAS:</strong> vendas ÷ marketing do dia (o retorno real, com todo o marketing).</li>
           </ul>
         </details>
