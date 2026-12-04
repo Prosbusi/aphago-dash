@@ -245,7 +245,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
   const [ocupado, setOcupado] = useState(false);
   const [resposta, setResposta] = useState(t.resposta_cliente);
   const [nota, setNota] = useState("");
-  const [itens, setItens] = useState<Item[]>(t.itens);
+  const itens = t.itens;
   const [reembolso, setReembolso] = useState<{ total: number; valor: string; notificar: boolean } | null>(null);
   const [vt, setVt] = useState(0);
   const [numeroNovo, setNumeroNovo] = useState("");
@@ -316,16 +316,6 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
     setOcupado(false);
   }
 
-  function mudarVariante(idx: number, id: string) {
-    const novo = itens.map((i, k) => {
-      if (k !== idx) return i;
-      const v = i.variantes?.find((x) => x.id === id);
-      return { ...i, nova_variante_id: v && v.id !== i.variant_id ? v.id : null, nova_variante: v && v.id !== i.variant_id ? v.titulo : null };
-    });
-    setItens(novo);
-    atualizar({ itens: novo });
-  }
-
   const valorItens = t.itens.reduce((s, i) => s + i.valor_unit * i.quantidade, 0);
 
   return (
@@ -392,15 +382,19 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
       <div>
         <h3 className="m-0 mb-1.5 text-sm font-extrabold">Itens</h3>
         <div className="flex flex-col gap-2">
-          {itens.map((i, k) => (
+          {itens.map((i) => (
             <div key={i.line_id} className="flex gap-3 rounded-xl border border-line p-3">
               {i.imagem ? <img src={i.imagem} alt="" className="h-16 w-16 shrink-0 rounded-lg object-cover" /> : <div className="h-16 w-16 shrink-0 rounded-lg bg-soft" />}
               <div className="min-w-0 flex-1 text-sm">
                 <div className="font-semibold">{i.quantidade}× {i.titulo}</div>
                 <div className="text-muted">
                   {i.variante ?? "—"} · {money2(i.valor_unit)} cada
-                  {i.nova_variante && <span className="font-bold text-roxo-texto"> → trocar por {i.nova_variante}</span>}
                 </div>
+                {i.nova_variante && (
+                  <div className="mt-1.5 inline-flex items-center gap-1.5 rounded-lg bg-roxo-claro/60 px-2.5 py-1 text-[13px]">
+                    <span className="text-muted">O cliente quer trocar por</span> <b className="text-roxo-texto">{i.nova_variante}</b>
+                  </div>
+                )}
                 {visiveis(i.propriedades).length > 0 && (
                   <details className="mt-1">
                     <summary className="cursor-pointer text-[12px] font-bold text-muted">Personalização ({visiveis(i.propriedades).length})</summary>
@@ -410,21 +404,6 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
                       ))}
                     </ul>
                   </details>
-                )}
-                {solucao === "troca" && !resolvida && (i.variantes?.length ?? 0) > 1 && (
-                  <label className="mt-2 flex items-center gap-2 text-[12px] font-bold text-muted">
-                    Trocar por
-                    <select
-                      className={`${inputCls} min-h-8 max-w-[260px] py-1 text-[13px] font-normal`}
-                      value={i.nova_variante_id ?? i.variant_id ?? ""}
-                      onChange={(e) => mudarVariante(k, e.target.value)}
-                      disabled={ocupado}
-                    >
-                      {i.variantes!.map((v) => (
-                        <option key={v.id} value={v.id}>{v.titulo}{v.id === i.variant_id ? " (atual)" : ""}{v.disponivel ? "" : " · indisponível"}</option>
-                      ))}
-                    </select>
-                  </label>
                 )}
               </div>
             </div>
