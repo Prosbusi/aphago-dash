@@ -45,8 +45,8 @@ const STATUS: Record<Status, { nome: string; cls: string }> = {
 };
 const SOLUCAO: Record<Solucao, string> = { troca: "Troca de tamanho/modelo", reenvio: "Reenvio", reembolso: "Reembolso" };
 const OPCOES: { id: Solucao; nome: string; desc: string }[] = [
-  { id: "troca", nome: "Troca de tamanho/modelo", desc: "Novo pedido de R$ 0 com o tamanho ou modelo escolhido." },
-  { id: "reenvio", nome: "Reenvio", desc: "Novo pedido de R$ 0 com a mesma peça (defeito, erro, avaria)." },
+  { id: "troca", nome: "Troca de tamanho/modelo", desc: "Feita à mão: reembolso da peça na INK e pedido novo com o tamanho ou modelo escolhido." },
+  { id: "reenvio", nome: "Reenvio", desc: "Feito à mão: reembolso na INK e pedido novo com a mesma peça (defeito, erro, avaria)." },
   { id: "reembolso", nome: "Reembolso", desc: "Estorno total ou parcial no pedido original." },
 ];
 const linkBase = "font-semibold underline decoration-line underline-offset-4 hover:decoration-current disabled:opacity-60";
@@ -119,7 +119,7 @@ export function Trocas() {
 
   useEffect(() => {
     setFaltando([]);
-    chamar<{ faltando: string[] }>({ acao: "permissoes", store }).then((r) => setFaltando(r.faltando)).catch(() => setFaltando([]));
+    chamar<{ faltando: string[] }>({ acao: "permissoes", store }).then((r) => setFaltando(r.faltando.filter((p) => p === "write_orders"))).catch(() => setFaltando([]));
   }, [store]);
 
   const contagem = useMemo(() => {
@@ -162,7 +162,7 @@ export function Trocas() {
           <div>
             <p className="m-0 font-extrabold">Falta liberar permissões no app da {nomeLoja(store)} na Shopify</p>
             <p className="m-0 mt-0.5 text-body">
-              Sem <b>{faltando.join(" e ")}</b>, os botões "Criar pedido de troca" e "Reembolsar" não funcionam. As solicitações chegam normalmente.
+              Sem <b>{faltando.join(" e ")}</b>, o botão de reembolso não funciona. As solicitações e as trocas manuais funcionam normalmente.
             </p>
           </div>
         </div>
@@ -248,6 +248,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
   const [itens, setItens] = useState<Item[]>(t.itens);
   const [reembolso, setReembolso] = useState<{ total: number; valor: string; notificar: boolean } | null>(null);
   const [vt, setVt] = useState(0);
+  const [numeroNovo, setNumeroNovo] = useState("");
   const solucao = t.solucao ?? t.solucao_pedida;
   const fechada = t.status === "concluida" || t.status === "recusada";
   const resolvida = !!t.novo_pedido_id || !!t.reembolso_id;
@@ -280,20 +281,10 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
     setVt((x) => x + 1);
   }
 
-  async function criarPedido() {
-    const trocas = itens.filter((i) => i.nova_variante_id);
-    const desc = itens.map((i) => `• ${i.quantidade}× ${i.titulo} (${i.nova_variante ?? i.variante ?? "mesma variante"})`).join("\n");
-    if (!window.confirm(`Criar na Shopify um pedido de ${solucao === "troca" ? "troca" : "reenvio"} de R$ 0 para ${t.cliente_nome ?? t.email}?\n\n${desc}\n\nO pedido vai com a mesma personalização e o mesmo endereço do pedido ${t.order_number}.${solucao === "troca" && !trocas.length ? "\n\nAtenção: nenhum item tem tamanho/modelo novo escolhido." : ""}`)) return;
-    setOcupado(true);
-    try {
-      const r = await chamar<{ pedido: string }>({ acao: "pedido", id: t.id });
-      setAviso({ ok: true, texto: `Pedido ${r.pedido} criado na Shopify. A solicitação foi concluída.` });
-      onMudou();
-    } catch (e) {
-      setAviso({ ok: false, texto: `Não deu para criar o pedido: ${(e as Error).message}` });
-      setVt((x) => x + 1);
-    }
-    setOcupado(false);
+  async function concluirManual() {
+    const n = numeroNovo.trim();
+    if (!window.confirm(`Marcar ${solucao === "troca" ? "a troca" : "o reenvio"} como feito${n ? ` (pedido novo ${n})` : ""}? A solicitação fica concluída e o cliente vê isso na consulta do protocolo.`)) return;
+    if (await atualizar({ ...(n ? { novo_pedido_numero: n } : {}), status: "concluida" }, `${solucao === "troca" ? "Troca" : "Reenvio"} marcado como feito.`)) setNumeroNovo("");
   }
 
   async function previaReembolso() {
@@ -446,7 +437,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
         <div className="flex flex-wrap items-center justify-between gap-2 bg-roxo-claro/50 px-5 py-3">
           <h3 id="resolver" className="m-0 text-[16px] font-extrabold">Resolver esta solicitação</h3>
           <span className="text-[12px] font-semibold text-body">
-            {resolvida ? "Resolvida" : fechada ? (t.status === "recusada" ? "Recusada" : "Concluída sem ação na Shopify") : "Escolha a solução e finalize"}
+            {resolvida || t.status === "concluida" ? "Resolvida" : t.status === "recusada" ? "Recusada" : "Escolha a solução e finalize"}
           </span>
         </div>
         <div className="p-5">
@@ -461,7 +452,11 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
             </div>
           ) : fechada ? (
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-              <span className="text-muted">{t.status === "recusada" ? "Esta solicitação foi recusada." : "Marcada como concluída fora do Pharol."}</span>
+              <span className="text-muted">
+                {t.status === "recusada" ? "Esta solicitação foi recusada." : (
+                  <>✓ {SOLUCAO[solucao]} feita{t.novo_pedido_numero ? <> · pedido novo <b className="text-ink">{t.novo_pedido_numero}</b></> : ""}.</>
+                )}
+              </span>
               <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Reabrir</button>
             </div>
           ) : (
@@ -495,11 +490,21 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
 
               <p className="m-0 mt-5 text-[13px] font-extrabold text-muted">2. Finalizar</p>
               {solucao !== "reembolso" ? (
-                <div className="mt-2 flex flex-wrap items-center gap-3">
-                  <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={criarPedido}>
-                    Criar pedido de {solucao === "troca" ? "troca" : "reenvio"} na Shopify
-                  </button>
-                  <span className="text-[12px] text-muted">Pedido de R$ 0 com a mesma personalização e endereço. A solicitação fica concluída.</span>
+                <div className="mt-2 rounded-xl border border-line bg-ground p-4 text-sm">
+                  <p className="m-0 font-bold">Por enquanto {solucao === "troca" ? "a troca" : "o reenvio"} é feito à mão:</p>
+                  <ol className="m-0 mt-1.5 pl-5 text-body">
+                    <li>Pedir o reembolso da peça na INK.</li>
+                    <li>Criar o pedido novo na Shopify{solucao === "troca" && itens.some((i) => i.nova_variante) ? " com o tamanho/modelo indicado nos itens acima" : " com a mesma personalização"}.</li>
+                  </ol>
+                  <div className="mt-3 flex flex-wrap items-end gap-3">
+                    <label className="flex flex-col gap-1 text-[12px] font-bold text-muted">
+                      Nº do pedido novo (opcional)
+                      <input className={`${inputCls} w-44 font-normal`} value={numeroNovo} onChange={(e) => setNumeroNovo(e.target.value)} placeholder="Ex.: 26127900" />
+                    </label>
+                    <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={concluirManual}>
+                      Marcar {solucao === "troca" ? "troca" : "reenvio"} como feito
+                    </button>
+                  </div>
                 </div>
               ) : !reembolso ? (
                 <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -526,7 +531,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
                 <span className="font-bold text-muted">Andamento:</span>
                 {t.status === "nova" && <button type="button" className={linkCls} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Colocar em análise</button>}
                 {t.status !== "aprovada" && <button type="button" className={linkCls} disabled={ocupado} onClick={() => atualizar({ status: "aprovada" }, "Solicitação aprovada.")}>Aprovar (resolver depois)</button>}
-                <button type="button" className={linkCls} disabled={ocupado} title="Resolvido fora do Pharol" onClick={() => atualizar({ status: "concluida" }, "Marcada como concluída.")}>Concluir sem ação na Shopify</button>
+                <button type="button" className={linkCls} disabled={ocupado} title="Resolvido fora do Pharol" onClick={() => atualizar({ status: "concluida" }, "Marcada como concluída.")}>Concluir sem registrar</button>
                 <button type="button" className={`${linkBase} text-ruim`} disabled={ocupado} onClick={() => { if (window.confirm("Recusar esta solicitação? Lembre de escrever o motivo na resposta para o cliente.")) atualizar({ status: "recusada" }); }}>Recusar</button>
               </div>
             </>
