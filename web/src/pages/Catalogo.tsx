@@ -1,4 +1,7 @@
 import { Fragment, useMemo, useState } from "react";
+import { useAuth } from "../auth";
+import { supabase } from "../lib/supabase";
+import { bumpData } from "../lib/data";
 import { usePeriod } from "../period-context";
 import { useCatalogo, MODELO, roas, type Catalogo as Cat, type FamiliaCat, type ProdutoCat } from "../lib/catalogo";
 import { dec, money, money2, num } from "../lib/format";
@@ -37,7 +40,7 @@ function Conteudo({ d }: { d: Cat }) {
       ordem === "roas" ? (f.gasto >= ROAS_MIN_GASTO ? roas(f.receita, f.gasto) ?? -1 : -1 + f.gasto / 1e6) : ordem === "cac" ? (f.unidades ? f.gasto / f.unidades : Infinity) : f[ordem];
     return d.familias
       .filter((f) => !soAnuncio || busca.trim() !== "" || f.gasto > 0 || f.anuncios_ligados > 0)
-      .filter((f) => !q || `${f.familia} ${f.nome}`.toLowerCase().includes(q))
+      .filter((f) => !q || `${codigosDe(f).join(" ")} ${f.nome}`.toLowerCase().includes(q))
       .sort((a, b) => (ordem === "cac" ? val(a) - val(b) : val(b) - val(a)));
   }, [d.familias, ordem, busca, soAnuncio]);
   const maxGasto = Math.max(...lista.map((f) => f.gasto), 1);
@@ -110,7 +113,7 @@ function Conteudo({ d }: { d: Cat }) {
                   return (
                     <Fragment key={f.familia}>
                       <tr className="cursor-pointer border-t border-soft hover:bg-soft/40" onClick={() => setAberta(open ? null : f.familia)}>
-                        <td className="py-2.5 pr-2"><span className="rounded-md border border-line bg-soft px-2 py-0.5 font-mono text-[12px] font-bold">{f.familia}</span></td>
+                        <td className="py-2.5 pr-2"><span className="rounded-md border border-line bg-soft px-2 py-0.5 font-mono text-[12px] font-bold" title={codigosDe(f).length > 1 ? "Códigos unidos: os números somam todos" : undefined}>{codigosDe(f).join(" + ")}</span></td>
                         <td className="w-[320px] max-w-[320px] p-2">
                           <div className="flex min-w-0 items-center gap-2.5">
                             <span aria-hidden="true" className="w-3 text-[11px] text-muted">{prods.length > 1 ? (open ? "▾" : "▸") : ""}</span>
@@ -203,6 +206,46 @@ function Conteudo({ d }: { d: Cat }) {
   );
 }
 
+/** Códigos que somam nesta linha (a principal primeiro). */
+const codigosDe = (f: FamiliaCat) => (f.codigos?.length ? f.codigos : [f.familia]);
+
+/** Admin: soma outra família nesta linha (mantém os dois códigos) ou separa de novo. */
+function Uniao({ f }: { f: FamiliaCat }) {
+  const { isAdmin } = useAuth();
+  const [outro, setOutro] = useState("");
+  const [msg, setMsg] = useState<string | null>(null);
+  const [salvando, setSalvando] = useState(false);
+  const cods = codigosDe(f);
+  const unidas = cods.filter((c) => c !== f.familia);
+  if (!isAdmin && !unidas.length) return null;
+  const rodar = async (fn: () => PromiseLike<{ error: { message: string } | null }>) => {
+    setSalvando(true); setMsg(null);
+    const { error } = await fn();
+    setSalvando(false);
+    if (error) setMsg(error.message); else { setOutro(""); bumpData(); }
+  };
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-2 text-[13px] text-body md:col-span-2">
+      {unidas.length > 0 && <span><strong className="text-ink">Mesmo produto:</strong> {cods.join(" + ")}. Vendas, anúncios e investimento dos {cods.length} códigos somam nesta linha.</span>}
+      {isAdmin && unidas.map((c) => (
+        <button key={c} type="button" disabled={salvando} onClick={(e) => { e.stopPropagation(); rodar(() => supabase.rpc("familia_separar", { p_familia: c })); }}
+          className="min-h-8 rounded-md border border-line px-2.5 font-semibold disabled:opacity-40">Separar {c}</button>
+      ))}
+      {isAdmin && (
+        <span className="flex items-center gap-1.5">
+          <label htmlFor={`unir-${f.familia}`}>Somar outro código aqui</label>
+          <input id={`unir-${f.familia}`} value={outro} onChange={(e) => setOutro(e.target.value.toUpperCase().trim())} placeholder="AP0000"
+            className="min-h-8 w-24 rounded-md border border-line px-2 font-mono" />
+          <button type="button" disabled={salvando || !/^(AP|AB)\d{4}$/.test(outro) || cods.includes(outro)}
+            onClick={() => rodar(() => supabase.rpc("familia_unir", { p_de: outro, p_para: f.familia }))}
+            className="min-h-8 rounded-md border border-line px-2.5 font-semibold disabled:opacity-40">Unir</button>
+        </span>
+      )}
+      {msg && <span role="alert" className="text-ruim">{msg}</span>}
+    </div>
+  );
+}
+
 function Detalhe({ f, d }: { f: FamiliaCat; d: Cat }) {
   const mods = d.familia_modelos.filter((m) => m.familia === f.familia).sort((a, b) => b.receita - a.receita);
   const canais = d.canais.filter((c) => c.familia === f.familia).sort((a, b) => b.valor - a.valor).slice(0, 6);
@@ -210,6 +253,7 @@ function Detalhe({ f, d }: { f: FamiliaCat; d: Cat }) {
   const totC = canais.reduce((s, c) => s + c.valor, 0) || 1;
   return (
     <div className="grid gap-4 rounded-[10px] border border-line bg-white p-4 md:grid-cols-2">
+      <Uniao f={f} />
       <div>
         {f.modelos && (
           <p className="m-0 mb-3 text-[13px] text-body">

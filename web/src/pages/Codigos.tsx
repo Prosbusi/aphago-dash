@@ -289,7 +289,7 @@ function FamiliaDetalhe({ f, isAdmin, acao }: {
             onClick={() => acao(() => supabase.rpc("familia_renomear", { p_familia: f.familia, p_nome: nome }), "Nome salvo.")}
             className="min-h-8 rounded-md border border-line px-2.5 font-semibold disabled:opacity-40">Salvar nome</button>
           <span className="mx-2 text-muted">·</span>
-          <label className="flex items-center gap-1.5">Juntar esta família em
+          <label className="flex items-center gap-1.5" title="Junta e apaga este código. Para manter os dois códigos e só somar os números, use Unir no Catálogo.">Juntar esta família em
             <input value={juntar} onChange={(e) => setJuntar(e.target.value.toUpperCase())} placeholder="AP0000"
               className="min-h-8 w-24 rounded-md border border-line px-2 font-mono" />
           </label>
