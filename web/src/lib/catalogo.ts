@@ -5,7 +5,7 @@ import { useDataVersion } from "./data";
 // Catálogo por família de produto (função catalogo_familias no banco).
 
 export type FamiliaCat = {
-  familia: string; nome: string; imagem: string | null; modelos: string; anuncios: number; anuncios_ligados: number; gasto: number; cliques: number;
+  familia: string; nome: string; codigos?: string[]; imagem: string | null; modelos: string; anuncios: number; anuncios_ligados: number; gasto: number; cliques: number;
   impressoes: number; compras_meta: number; receita_meta: number; unidades: number; receita: number; pedidos: number; pedidos_novos: number;
 };
 export type ProdutoCat = {
