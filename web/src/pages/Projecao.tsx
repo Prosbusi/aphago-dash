@@ -110,17 +110,17 @@ function Conteudo({ d, ano, anoAnt }: { d: Dados; ano: string; anoAnt: string })
           <table className="w-full min-w-[1040px] border-collapse text-sm">
             <thead>
               <tr className="text-xs text-muted">
-                <th scope="col" rowSpan={2} className="py-2 pr-2 text-left align-bottom font-semibold">Data</th>
+                <th scope="col" rowSpan={2} className="py-2 pr-2 text-left align-bottom font-semibold">Dia da semana</th>
                 <th scope="colgroup" colSpan={5} className="border-l border-soft p-2 text-center text-[13px] font-bold text-ink">{ano}</th>
                 <th scope="colgroup" colSpan={5} className="border-l border-soft p-2 text-center text-[13px] font-bold text-ink">{anoAnt}</th>
               </tr>
               <tr className="text-xs text-muted">
-                <th scope="col" className="border-l border-soft p-2 text-left font-semibold">Dia</th>
+                <th scope="col" className="border-l border-soft p-2 text-left font-semibold">Data</th>
                 <th scope="col" className="p-2 text-right font-semibold">Vendas</th>
                 <th scope="col" className="p-2 text-right font-semibold">Marketing</th>
                 <th scope="col" className="p-2 text-right font-semibold">Lucro</th>
                 <th scope="col" className="p-2 text-right font-semibold">ROAS</th>
-                <th scope="col" className="border-l border-soft p-2 text-left font-semibold">Dia</th>
+                <th scope="col" className="border-l border-soft p-2 text-left font-semibold">Data</th>
                 <th scope="col" className="p-2 text-right font-semibold">Vendas</th>
                 <th scope="col" className="p-2 text-right font-semibold">Marketing</th>
                 <th scope="col" className="p-2 text-right font-semibold">Lucro</th>
@@ -134,10 +134,10 @@ function Conteudo({ d, ano, anoAnt }: { d: Dados; ano: string; anoAnt: string })
                 return (
                   <tr key={x.dia} className={`border-t border-soft ${x.offset === 0 ? "bg-roxo-claro/30" : futuro ? "bg-ground/60" : ""}`}>
                     <th scope="row" className="whitespace-nowrap py-[11px] pr-2 text-left font-semibold">
-                      {ddmm(x.dia)}
+                      {diaSemana(x.dia)}
                       {x.offset === 0 && <span className="ml-2 rounded-full bg-roxo-claro px-2 py-0.5 text-[11px] font-bold text-roxo-texto">hoje</span>}
                     </th>
-                    <td className="border-l border-soft p-2 text-body">{diaSemana(x.dia)}</td>
+                    <td className="border-l border-soft p-2 text-body">{ddmm(x.dia)}</td>
                     <td className="whitespace-nowrap p-2 text-right">
                       {futuro ? (
                         proj != null ? <span className="text-muted" title={`${anoAnt} × ritmo dos últimos 7 dias`}>≈ {money(proj)}</span> : <span className="text-muted">—</span>
@@ -152,7 +152,7 @@ function Conteudo({ d, ano, anoAnt }: { d: Dados; ano: string; anoAnt: string })
                       {futuro ? <span className="text-muted">—</span> : <><span className={`font-semibold ${x.lucro < 0 ? "text-ruim" : ""}`}>{money(x.lucro)}</span><Variacao atual={x.lucro} anterior={x.lucro_ant} /></>}
                     </td>
                     <td className="whitespace-nowrap p-2 text-right">{futuro ? <span className="text-muted">—</span> : fmtRoas(roas(x.vendas, x.marketing))}</td>
-                    <td className="border-l border-soft p-2 text-body">{diaSemana(x.dia_ant)}</td>
+                    <td className="border-l border-soft p-2 text-body">{ddmm(x.dia_ant)}</td>
                     <td className="whitespace-nowrap p-2 text-right">{x.tem_vendas_ant ? <><Bandeira valor={x.estornos_ant} itens={x.estornos_ant_itens} /><span className="ml-1">{money(x.vendas_ant)}</span></> : "—"}</td>
                     <td className="whitespace-nowrap p-2 text-right">{x.marketing_ant ? money(x.marketing_ant) : "—"}</td>
                     <td className={`whitespace-nowrap p-2 text-right ${x.lucro_ant < 0 ? "text-ruim" : ""}`}>{x.tem_vendas_ant ? money(x.lucro_ant) : "—"}</td>
