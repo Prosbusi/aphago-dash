@@ -59,14 +59,14 @@ export function FinAppmax() {
           .select("appmax_id,store,dia,tipo,status,parcelas,venda,desconto,frete,juros,liquido,taxa_cobrada,taxa_padrao,minimo,diferenca,categoria")
           .gte("dia", ini).lt("dia", fim).order("dia").range(de, de + 999);
         if (error) throw new Error(error.message);
-        todos.push(...(data as Pedido[]).map((p) => ({ ...p, venda: +p.venda, desconto: +p.desconto, frete: +p.frete, juros: +p.juros, liquido: +p.liquido, taxa_cobrada: +p.taxa_cobrada, taxa_padrao: +p.taxa_padrao, minimo: +p.minimo, diferenca: +p.diferenca })));
-        if (data.length < 1000) break;
+        todos.push(...((data ?? []) as Pedido[]).map((p) => ({ ...p, venda: +p.venda, desconto: +p.desconto, frete: +p.frete, juros: +p.juros, liquido: +p.liquido, taxa_cobrada: +p.taxa_cobrada, taxa_padrao: +p.taxa_padrao, minimo: +p.minimo, diferenca: +p.diferenca })));
+        if ((data ?? []).length < 1000) break;
       }
       const ex = await supabase.from("fin_appmax_extras").select("*").eq("mes", ini).order("criado_em");
       if (ex.error) throw new Error(ex.error.message);
       if (!vivo) return;
       setPedidos(todos);
-      setExtras((ex.data as Extra[]).map((e) => ({ ...e, valor: +e.valor })));
+      setExtras(((ex.data ?? []) as Extra[]).map((e) => ({ ...e, valor: +e.valor })));
     })().catch((e) => vivo && setErro(String(e.message ?? e)));
     return () => { vivo = false; };
   }, [mes, tick]);
