@@ -72,7 +72,14 @@ function somarLinha(d: Dia, qtd: number, receita: number, custoUnit: number | nu
   else d.receita_sem_custo += receita;
 }
 
-async function gravar(store: string, desde: string, ate: string, dias: Map<string, Dia>) {
+// Custo congelado: meses já fechados guardam o custo com que foram gravados; refazer o histórico
+// atualiza vendas, estornos e pagamentos, mas não muda mais o custo (mudança de custo na Shopify vale daqui para frente).
+async function gravar(store: string, desde: string, ate: string, dias: Map<string, Dia>, congelar = false) {
+  const antigos = new Map<string, { custo_linhas: number; receita_com_custo: number; receita_sem_custo: number }>();
+  if (congelar) {
+    const { data } = await supabase.from("vendas_diarias").select("dia,custo_linhas,receita_com_custo,receita_sem_custo").eq("store", store).gte("dia", desde).lte("dia", ate);
+    for (const r of data ?? []) antigos.set(r.dia, { custo_linhas: Number(r.custo_linhas), receita_com_custo: Number(r.receita_com_custo), receita_sem_custo: Number(r.receita_sem_custo) });
+  }
   const rows = [];
   for (let d = desde; d <= ate; d = addDays(d, 1)) {
     const v = dias.get(d) ?? vazio();
@@ -80,6 +87,7 @@ async function gravar(store: string, desde: string, ate: string, dias: Map<strin
     rows.push({
       store, dia: d, vendas: r2(v.vendas), pedidos: v.pedidos, unidades: v.unidades, custo_linhas: r2(v.custo_linhas),
       receita_com_custo: r2(v.receita_com_custo), receita_sem_custo: r2(v.receita_sem_custo), atualizado_em: new Date().toISOString(),
+      ...(antigos.get(d) ?? {}),
     });
   }
   for (let i = 0; i < rows.length; i += 500) {
@@ -118,7 +126,17 @@ function fecharPF(p: PedidoPF): PF[] {
   }
   return linhas;
 }
-async function gravarPF(store: string, desde: string, ate: string, linhas: PF[]) {
+async function gravarPF(store: string, desde: string, ate: string, linhas: PF[], congelar = false) {
+  if (congelar) {
+    const antigos = new Map<string, { custo: number; receita_sem_custo: number; itens_sem_custo: number }>();
+    for (let de = 0; ; de += 1000) {
+      const { data } = await supabase.from("fin_pedido_fornecedor").select("order_id,vendor,custo,receita_sem_custo,itens_sem_custo")
+        .eq("store", store).gte("dia", desde).lte("dia", ate).range(de, de + 999);
+      for (const r of data ?? []) antigos.set(`${r.order_id}|${r.vendor}`, { custo: Number(r.custo), receita_sem_custo: Number(r.receita_sem_custo), itens_sem_custo: r.itens_sem_custo });
+      if (!data || data.length < 1000) break;
+    }
+    for (const l of linhas) Object.assign(l, antigos.get(`${l.order_id}|${l.vendor}`) ?? {});
+  }
   const { error: e1 } = await supabase.from("fin_pedido_fornecedor").delete().eq("store", store).gte("dia", desde).lte("dia", ate);
   if (e1) throw new Error(`fin_pedido_fornecedor: ${e1.message}`);
   const agora = new Date().toISOString();
@@ -130,11 +148,13 @@ async function gravarPF(store: string, desde: string, ate: string, linhas: PF[])
 }
 
 // Financeiro: taxa da Appmax por pedido (fin_pedido_pagamento) e itens vendidos sem custo na Shopify (fin_itens_sem_custo).
-// Taxas da Appmax: cartão por parcela + R$ 0,99; Pix 0,98% + R$ 0,99; boleto R$ 3,49 + R$ 0,99.
-const CARTAO: Record<number, number> = {
-  1: 0.0349, 2: 0.03594, 3: 0.03628, 4: 0.03663, 5: 0.03695, 6: 0.0373,
-  7: 0.03764, 8: 0.03794, 9: 0.0383, 10: 0.03862, 11: 0.0389, 12: 0.03927,
-};
+// Taxas da Appmax (conferidas na planilha de pedidos de maio/26):
+//   cartão: 3,49% sobre o valor cobrado do cliente (total + juros do parcelamento) + R$ 0,99 por venda aprovada;
+//           os juros (1,99% ao mês, tabela Price) são pagos pelo cliente, então a taxa por parcela fica 3,49% × (1 + juros);
+//   Pix: 0,98% (sem o R$ 0,99); boleto: R$ 3,49 + R$ 0,99. Mínimos: Pix R$ 1,00 e cartão R$ 3,00 por venda.
+//   Fica de fora a AppMarketing (20% da venda recuperada pela Appmax), que a Shopify não mostra.
+const JUROS_MES = 0.0199;
+const jurosParcelas = (p: number) => (p > 1 ? (p * JUROS_MES) / (1 - Math.pow(1 + JUROS_MES, -p)) - 1 : 0);
 type Pag = { store: string; order_id: string; pedido: string | null; dia: string; total: number; metodo: string; parcelas: number | null; gateway: string; taxa: number };
 // deno-lint-ignore no-explicit-any
 function pagamento(store: string, o: any): Pag {
@@ -150,7 +170,9 @@ function pagamento(store: string, o: any): Pag {
   const total = money(o.totalPriceSet);
   let taxa = 0;
   if (total > 0) {
-    taxa = 0.99 + (metodo === "pix" ? total * 0.0098 : metodo === "boleto" ? 3.49 : total * (CARTAO[parcelas ?? 1] ?? CARTAO[1]));
+    taxa = metodo === "pix" ? Math.max(total * 0.0098, 1)
+      : metodo === "boleto" ? 3.49 + 0.99
+      : Math.max(total * (1 + jurosParcelas(parcelas ?? 1)) * 0.0349 + 0.99, 3);
   }
   return { store, order_id: o.id, pedido: o.name ? o.name.replace(/^#/, "").toUpperCase() : null, dia: diaSP(o.createdAt), total, metodo, parcelas, gateway, taxa: Math.round(taxa * 100) / 100 };
 }
@@ -174,9 +196,9 @@ async function regravar(tabela: string, conflito: string, store: string, desde: 
     if (error) throw new Error(`${tabela}: ${error.message}`);
   }
 }
-async function gravarExtras(store: string, desde: string, ate: string, pags: Pag[], sem: SemCusto[]) {
+async function gravarExtras(store: string, desde: string, ate: string, pags: Pag[], sem: SemCusto[], congelar = false) {
   await regravar("fin_pedido_pagamento", "store,order_id", store, desde, ate, pags);
-  await regravar("fin_itens_sem_custo", "store,order_id,line_id", store, desde, ate, sem);
+  if (!congelar) await regravar("fin_itens_sem_custo", "store,order_id,line_id", store, desde, ate, sem);
 }
 
 type Estorno = { refund_id: string; store: string; order_id: string; pedido: string | null; pedido_dia: string; dia: string; valor: number; cancelado: boolean; atualizado_em: string };
@@ -359,12 +381,12 @@ function addMes(mes: string, n: number) {
 
 // Histórico mês a mês, do mês atual para trás (um arquivo grande estoura o limite da função):
 // cada chamada coleta o mês pronto e abre o anterior, até chegar em `desde`.
-async function historico(store: string, body: { desde?: string; ate?: string; restart?: boolean }) {
+async function historico(store: string, body: { desde?: string; ate?: string; restart?: boolean; recalcular_custo?: boolean }) {
   const chave = `vendas_diarias_hist:${store}`;
   const { data: st } = await supabase.from("sync_state").select("cursor").eq("source", chave).maybeSingle();
   const hoje = diaSP(new Date().toISOString());
-  let estado: { mes: string; primeiro: string; op: string | null; concluido?: string } =
-    st?.cursor && !body.restart ? JSON.parse(st.cursor) : { mes: (body.ate ?? hoje).slice(0, 7), primeiro: (body.desde ?? "2025-01-01").slice(0, 7), op: null };
+  let estado: { mes: string; primeiro: string; op: string | null; concluido?: string; recalcular_custo?: boolean } =
+    st?.cursor && !body.restart ? JSON.parse(st.cursor) : { mes: (body.ate ?? hoje).slice(0, 7), primeiro: (body.desde ?? "2025-01-01").slice(0, 7), op: null, recalcular_custo: !!body.recalcular_custo };
   if (estado.concluido === "sim") return { status: "concluido" };
   const gql = await conexao(store);
   let gravados = 0;
@@ -376,10 +398,12 @@ async function historico(store: string, body: { desde?: string; ate?: string; re
     const inicio = `${estado.mes}-01`;
     const fim = [fimDoMes(estado.mes), hoje].sort()[0];
     const lido = await lerBulk(store, op.url);
+    // mês fechado (antes do mês atual): mantém o custo já gravado; "recalcular_custo": true no cursor refaz o custo
+    const congelar = estado.mes < hoje.slice(0, 7) && !estado.recalcular_custo;
     await gravarEstornos(lido.estornos);
-    gravados = await gravar(store, inicio, fim, lido.dias);
-    try { await gravarPF(store, inicio, fim, lido.pfs); } catch (e) { console.error(e); }
-    try { await gravarExtras(store, inicio, fim, lido.pags, lido.sem); } catch (e) { console.error(e); }
+    gravados = await gravar(store, inicio, fim, lido.dias, congelar);
+    try { await gravarPF(store, inicio, fim, lido.pfs, congelar); } catch (e) { console.error(e); }
+    try { await gravarExtras(store, inicio, fim, lido.pags, lido.sem, congelar); } catch (e) { console.error(e); }
     estado = { ...estado, mes: addMes(estado.mes, -1), op: null };
   }
   if (estado.mes >= estado.primeiro) estado.op = await abrirBulk(gql, `${estado.mes}-01`, fimDoMes(estado.mes));

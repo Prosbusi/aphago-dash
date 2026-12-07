@@ -52,6 +52,7 @@ const ABAS = [
   { to: "/financeiro/canal", nome: "Canal" },
   { to: "/financeiro/frete", nome: "Frete" },
   { to: "/financeiro/demais", nome: "Demais gastos" },
+  { to: "/financeiro/appmax", nome: "Appmax" },
   { to: "/financeiro/conciliacao", nome: "Conciliação" },
 ];
 

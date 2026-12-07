@@ -328,7 +328,7 @@ export function linhasAutomaticas(r: ResumoLoja, todas: ResumoLoja[], mes: strin
   const NOME_METODO: Record<string, string> = { cartao: "cartão", pix: "Pix", boleto: "boleto", outro: "outro meio" };
   for (const a of r.appmax ?? []) {
     add("gateways", `appmax:${a.metodo}`, `Appmax · ${NOME_METODO[a.metodo] ?? a.metodo} (${a.pedidos} pedidos)`, Number(a.taxa), "sem", {
-      obs: `Sobre ${a.pedidos} pedidos pagos (volume de R$ ${Number(a.volume).toFixed(2).replace(".", ",")}). ${a.metodo === "cartao" ? "3,49% a 3,93% conforme as parcelas" : a.metodo === "pix" ? "0,98%" : a.metodo === "boleto" ? "R$ 3,49 por boleto" : "Calculado como cartão à vista"} + R$ 0,99 por pedido.`,
+      obs: `Sobre ${a.pedidos} pedidos pagos (volume de R$ ${Number(a.volume).toFixed(2).replace(".", ",")}). ${a.metodo === "cartao" ? "3,49% sobre o valor com os juros do parcelamento (1,99% ao mês, pagos pelo cliente) + R$ 0,99 por venda (mínimo R$ 3,00). Recuperação AppMarketing não entra: lance em Gateways." : a.metodo === "pix" ? "0,98% do valor (mínimo R$ 1,00)." : a.metodo === "boleto" ? "R$ 3,49 + R$ 0,99 por boleto." : "Calculado como cartão à vista (3,49% + R$ 0,99)."}`,
     });
   }
   add("gateways", "estimativa", "Gateway estimado (3,5%) nos dias sem pedido coletado", Number(r.gateway_estimado ?? 0), "sem", {

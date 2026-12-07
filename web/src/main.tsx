@@ -35,6 +35,7 @@ import { FinCanal } from "./pages/financeiro/Canal";
 import { FinFrete } from "./pages/financeiro/Frete";
 import { FinDemais } from "./pages/financeiro/Demais";
 import { FinConciliacao } from "./pages/financeiro/Conciliacao";
+import { FinAppmax } from "./pages/financeiro/Appmax";
 
 /** Tela inicial: o administrador cai no Início; os demais, no Resumo (ou na primeira tela liberada). */
 function Entrada() {
@@ -71,6 +72,7 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
                 <Route path="frete" element={<FinFrete />} />
                 <Route path="demais" element={<FinDemais />} />
                 <Route path="conciliacao" element={<FinConciliacao />} />
+                <Route path="appmax" element={<FinAppmax />} />
               </Route>
               <Route path="time" element={<Tarefas />} />
               <Route path="time/produtos" element={<ProdutosCriacao />} />
