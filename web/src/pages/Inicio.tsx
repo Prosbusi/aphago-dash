@@ -52,7 +52,7 @@ const AJUDA = {
   vendido: "Pedidos pagos no dia do pedido, menos os estornos feitos no período (no dia em que aconteceram).",
   pedidos: "Pedidos pagos no período e, entre parênteses, a quantidade de itens vendidos.",
   marketing: "Meta + imposto do Meta (13,82%) + Google + outras plataformas + e-mail + push + outros custos cadastrados em Ajustes.",
-  lucro: "Vendas − custo dos produtos − marketing (já com o imposto do Meta) − custo de IA − gateway (3,5%) − apps (5%) − imposto (14% do lucro bruto).\nIA: gerações do dia × custo por geração; hoje é atualizado na hora e o dia fechado não muda mais.",
+  lucro: "Vendas − custo dos produtos − marketing (já com o imposto do Meta) − custo de IA − gateway − apps − imposto.\nGateway, apps e imposto: o valor lançado no Financeiro naquele mês (seções Gateways, Apps Shopify e Impostos); sem lançamento, a estimativa (gateway 3,5% das vendas, apps 5% das vendas, imposto 14% do lucro bruto).\nIA: gerações do dia × custo por geração; hoje é atualizado na hora e o dia fechado não muda mais.",
 };
 
 /** As quatro métricas em duas colunas. */
