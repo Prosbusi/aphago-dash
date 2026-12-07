@@ -1,9 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { supabase } from "../../lib/supabase";
 import { Link } from "react-router-dom";
 import { Card, Empty, Loading } from "../../components/ui";
 import { num } from "../../lib/format";
-import { FORNECEDORES, linhasManuais, nomeMes } from "../../lib/financeiro";
-import { LancamentoDialog, Numero, brl, type Rascunho } from "./comum";
+import { FORNECEDORES, linhasManuais, mesData, nomeMes } from "../../lib/financeiro";
+import { BadgeLoja, LancamentoDialog, Numero, brl, type Rascunho } from "./comum";
 import { useFin } from "./Shell";
 
 type Linha = { fornecedor: string; pedidos: number; itens: number; itensSemCusto: number; produto: number; produtoManual: number; fretePlanilha: number; freteManual: number; freteCobrado: number };
@@ -133,7 +134,76 @@ export function FinFornecedor() {
         </div>
       </Card>
 
+      <SemCusto />
+
       {novo && <LancamentoDialog rascunho={novo} onFechar={() => setNovo(null)} onSalvo={() => setNovo(null)} />}
     </>
+  );
+}
+
+type ItemSemCusto = { store: "aphago" | "abrasso"; product_id: string | null; titulo: string; fornecedor: string; itens: number; pedidos: number; receita: number; variantes: string[] | null; skus: string[] | null; ultimo: string };
+const ADMIN: Record<string, string> = { aphago: "usematerne", abrasso: "abrasso" };
+
+/** Produtos vendidos no mês com a variante sem custo na Shopify (o custo deles fica de fora do produto). */
+function SemCusto() {
+  const { mes, lojas } = useFin();
+  const [lista, setLista] = useState<ItemSemCusto[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    setLista(null);
+    supabase.rpc("fin_sem_custo", { p_mes: mesData(mes) }).then(({ data, error }) => {
+      if (!vivo) return;
+      if (error) setErro(error.message);
+      else setLista(((data ?? []) as ItemSemCusto[]).map((x) => ({ ...x, itens: Number(x.itens), pedidos: Number(x.pedidos), receita: Number(x.receita) })));
+    });
+    return () => { vivo = false; };
+  }, [mes]);
+  const itens = (lista ?? []).filter((x) => lojas.includes(x.store));
+  return (
+    <Card title="Produtos vendidos sem custo na Shopify" extra={lista ? `${itens.length} produtos · ${num(itens.reduce((a, x) => a + x.itens, 0))} itens` : undefined}>
+      <p className="mb-2 mt-1 text-sm text-muted">
+        Variantes sem custo cadastrado: o Pharol estima o custo delas pela média dos outros itens. Cadastre o custo na variante da Shopify; a correção aparece na próxima coleta.
+      </p>
+      {erro && <p className="text-sm text-ruim">{erro}</p>}
+      {!lista ? <Loading /> : !itens.length ? <Empty>Todos os itens vendidos em {nomeMes(mes)} têm custo. 🎉</Empty> : (
+        <div className="-mx-2 overflow-x-auto">
+          <table className="w-full min-w-[720px] border-collapse text-sm">
+            <thead>
+              <tr className="text-left text-xs text-muted">
+                <th className="px-2 py-2 font-semibold">Produto</th>
+                <th className="px-2 py-2 font-semibold">Fornecedor</th>
+                <th className="px-2 py-2 text-right font-semibold">Itens</th>
+                <th className="px-2 py-2 text-right font-semibold">Pedidos</th>
+                <th className="px-2 py-2 text-right font-semibold">Receita</th>
+              </tr>
+            </thead>
+            <tbody>
+              {itens.map((x) => {
+                const id = x.product_id?.split("/").pop();
+                return (
+                  <tr key={`${x.store}-${x.product_id ?? x.titulo}`} className="border-t border-line align-top">
+                    <td className="px-2 py-2">
+                      {id ? (
+                        <a href={`https://admin.shopify.com/store/${ADMIN[x.store]}/products/${id}`} target="_blank" rel="noreferrer" className="font-semibold text-roxo-texto">{x.titulo}</a>
+                      ) : <span className="font-semibold">{x.titulo} <span className="text-xs text-muted">(produto apagado)</span></span>}
+                      <div className="flex flex-wrap gap-x-2 text-xs text-muted">
+                        <BadgeLoja store={x.store} />
+                        {x.variantes?.length ? <span>{x.variantes.join(" · ")}</span> : null}
+                        {x.skus?.length ? <span>SKU {x.skus.join(", ")}</span> : null}
+                      </div>
+                    </td>
+                    <td className="px-2 py-2">{x.fornecedor}</td>
+                    <td className="px-2 py-2 text-right">{num(x.itens)}</td>
+                    <td className="px-2 py-2 text-right">{num(x.pedidos)}</td>
+                    <td className="px-2 py-2 text-right">{brl(x.receita)}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </Card>
   );
 }

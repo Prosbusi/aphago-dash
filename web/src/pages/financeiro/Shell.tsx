@@ -6,6 +6,7 @@ import {
   type Lancamento, type Linha, type Loja, type LojaOuTotal, type ResumoMes, type Totais,
 } from "../../lib/financeiro";
 import { LOJAS } from "../../lib/store";
+import { supabase } from "../../lib/supabase";
 import { ErrorBox, PageTitle } from "../../components/ui";
 
 type Fin = {
@@ -67,7 +68,12 @@ export function FinanceiroShell() {
 
   const setMes = (m: string) => { setMesBruto(m); gravar(CHAVE_MES, m); };
   const setLoja = (l: LojaOuTotal) => { setLojaBruta(l); gravar(CHAVE_LOJA, l); };
-  const setUsd = (n: number) => { setUsdBruto(n); gravar(CHAVE_USD, String(n)); };
+  // a cotação também vai para o banco: o lucro do Início/Projeção converte os lançamentos em US$ com ela
+  const setUsd = (n: number) => {
+    setUsdBruto(n);
+    gravar(CHAVE_USD, String(n));
+    supabase.from("fin_config").upsert({ chave: "usd", valor: n, atualizado_em: new Date().toISOString() }).then(() => undefined);
+  };
   const recarregar = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
@@ -98,7 +104,7 @@ export function FinanceiroShell() {
     const manuais = linhasManuais(lancs, mes, usd).filter((l) => lojas.includes(l.store));
     const autos = resumo.lojas
       .filter((r) => lojas.includes(r.store))
-      .flatMap((r) => linhasAutomaticas(r, resumo.lojas, mes, manuais.some((m) => m.store === r.store && m.secao === "gateways")));
+      .flatMap((r) => linhasAutomaticas(r, resumo.lojas, mes));
     return [...autos, ...manuais];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumo, lancs, mes, usd, loja]);

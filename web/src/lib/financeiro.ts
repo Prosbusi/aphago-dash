@@ -251,6 +251,8 @@ export type ResumoLoja = {
   pedidos_com_frete: number;
   fornecedores: { fornecedor: string; pedidos: number; itens: number; custo: number; receita: number; receita_sem_custo: number; itens_sem_custo: number; frete_cobrado: number }[];
   fretes_pagos: { fornecedor: string; pedidos: number; valor: number }[];
+  appmax?: { metodo: string; pedidos: number; volume: number; taxa: number }[];
+  gateway_estimado?: number;
 };
 export type ResumoMes = {
   mes: string;
@@ -269,10 +271,9 @@ export async function carregarResumo(mes: string): Promise<ResumoMes> {
 export const SHELDA_POR_ITEM = 1.25;
 export const SHELDA_MINIMO = 2000;
 export const RESERVA_PCT = 0.01;
-export const GATEWAY_PCT = 0.035;
 
 /** Linhas automáticas de uma loja no mês. */
-export function linhasAutomaticas(r: ResumoLoja, todas: ResumoLoja[], mes: string, temGatewayManual: boolean): Linha[] {
+export function linhasAutomaticas(r: ResumoLoja, todas: ResumoLoja[], mes: string): Linha[] {
   const L: Linha[] = [];
   const add = (secao: Secao, chave: string, descricao: string, valor: number, pagamento: Pagamento, extra: Partial<Linha> = {}) => {
     if (Math.abs(valor) < 0.005) return;
@@ -323,12 +324,16 @@ export function linhasAutomaticas(r: ResumoLoja, todas: ResumoLoja[], mes: strin
     obs: `1% das vendas do mês anterior (já sem estornos). Depositado no dia 10.`,
   });
 
-  // Gateway: estimativa enquanto não houver lançamento real no mês
-  if (!temGatewayManual) {
-    add("gateways", "estimativa", "Gateway (estimativa de 3,5% das vendas)", (r.vendas - r.estornos) * GATEWAY_PCT, "sem", {
-      obs: "Some assim que você lançar o valor real do gateway neste mês.",
+  // Gateway: taxa da Appmax calculada pedido a pedido; dias ainda sem pedido coletado ficam na estimativa de 3,5%
+  const NOME_METODO: Record<string, string> = { cartao: "cartão", pix: "Pix", boleto: "boleto", outro: "outro meio" };
+  for (const a of r.appmax ?? []) {
+    add("gateways", `appmax:${a.metodo}`, `Appmax · ${NOME_METODO[a.metodo] ?? a.metodo} (${a.pedidos} pedidos)`, Number(a.taxa), "sem", {
+      obs: `Sobre ${a.pedidos} pedidos pagos (volume de R$ ${Number(a.volume).toFixed(2).replace(".", ",")}). ${a.metodo === "cartao" ? "3,49% a 3,93% conforme as parcelas" : a.metodo === "pix" ? "0,98%" : a.metodo === "boleto" ? "R$ 3,49 por boleto" : "Calculado como cartão à vista"} + R$ 0,99 por pedido.`,
     });
   }
+  add("gateways", "estimativa", "Gateway estimado (3,5%) nos dias sem pedido coletado", Number(r.gateway_estimado ?? 0), "sem", {
+    obs: "Some quando a coleta da Appmax cobrir esses dias.",
+  });
 
   // Frete: cobrado do cliente (já está nas vendas) entra negativo; pago por pedido (planilhas) entra positivo
   add("frete", "cobrado", `Frete cobrado dos clientes (${r.pedidos_com_frete} pedidos)`, -r.frete_cobrado, "sem", {
