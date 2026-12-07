@@ -17,13 +17,14 @@ type Pedido = {
 type Extra = { id: number; store: Loja; mes: string; tipo: string; descricao: string | null; quantidade: number | null; valor: number };
 
 const APROVADO = "Pagamento Aprovado";
-const NOME_CAT: Record<string, string> = { minimo: "Taxa mínima", desconto: "Desconto a mais sem explicação (~20% do produto)", outro: "Outras diferenças pequenas", recuperacao: "Venda recuperada pela Appmax" };
+const NOME_CAT: Record<string, string> = { minimo: "Taxa mínima", desconto: "AppMarketing (20% por venda efetuada)", outro: "Outras diferenças pequenas", recuperacao: "Venda recuperada pela Appmax" };
 const NOME_ORIGEM: Record<string, string> = { sale_recovery_pix_abandoned: "Pix abandonado", sale_recovery_cart_abandoned: "Carrinho abandonado", sale_recovery_bank_denied: "Negada pelo banco" };
 const TIPOS_EXTRA: { id: string; nome: string; unit?: number }[] = [
   { id: "recuperacao_pix", nome: "Recuperação de Pix pelo WhatsApp", unit: 1.99 },
   { id: "chargeback", nome: "Recuperação automática de chargeback", unit: 1.99 },
   { id: "carrinho", nome: "Recuperação de carrinho com IA", unit: 1.99 },
   { id: "negadas", nome: "Recuperação de vendas negadas", unit: 1.99 },
+  { id: "sms", nome: "SMS da AppMarketing", unit: 0.08 },
   { id: "saque", nome: "Saque", unit: 3.67 },
   { id: "outro", nome: "Outra cobrança" },
 ];
@@ -127,7 +128,7 @@ export function FinAppmax() {
               })}
             </ul>
             <p className="mb-0 mt-3 text-xs text-muted">
-              Desconto a mais: o líquido veio cerca de 20% do produto menor que a taxa normal, em pedidos que não são de recuperação (apareceu de março a junho de 2026). Mínimo: R$ 1,00 no Pix e R$ 3,00 no cartão.
+              AppMarketing: 20% do valor dos produtos (já sem a taxa do gateway) nas vendas atribuídas às campanhas de SMS/e-mail da Appmax; apareceu de março a junho de 2026. Os SMS (R$ 0,08 cada) não vêm na planilha. Mínimo: R$ 1,00 no Pix e R$ 3,00 no cartão.
               Mensagens de recuperação e tentativas de chargeback (R$ 1,99 cada) não aparecem na planilha de pedidos: lance abaixo.
             </p>
           </Card>
