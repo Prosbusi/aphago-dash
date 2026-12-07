@@ -6,7 +6,7 @@
 // fin_pedido_pagamento (taxa da Appmax por pedido) e fin_itens_sem_custo (itens sem custo na Shopify).
 // Corpo: { store, mode }
 //   mode "recente" (padrão): hoje e os 2 dias anteriores, por consulta paginada.
-//   mode "historico": { desde, ate, restart? } — operações em massa (bulk) mês a mês, do mais recente para trás; chame de novo até "concluido".
+//   mode "historico": { desde, ate, restart? } — operações em massa (bulk) em blocos de 5 dias, do mais recente para trás; chame de novo até "concluido".
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const API_VERSION = "2026-07";
@@ -379,37 +379,54 @@ function addMes(mes: string, n: number) {
   return d.toISOString().slice(0, 7);
 }
 
-// Histórico mês a mês, do mês atual para trás (um arquivo grande estoura o limite da função):
-// cada chamada coleta o mês pronto e abre o anterior, até chegar em `desde`.
+// Histórico em blocos de 5 dias (1–5, 6–10, … 26–fim), do mês atual para trás: um mês inteiro (ou meio) de julho
+// ou Black Friday estoura o limite de processamento da função. Cada chamada coleta o bloco pronto e abre o anterior.
+type Estado = { mes: string; parte?: number; primeiro: string; op: string | null; concluido?: string; recalcular_custo?: boolean };
+const BLOCO = 5;
+const partes = (mes: string) => Math.ceil(Number(fimDoMes(mes).slice(8, 10)) / BLOCO);
+function faixa(e: Estado, hoje: string) {
+  const n = partes(e.mes);
+  const parte = Math.min(e.parte ?? n, n);
+  const ini = `${e.mes}-${String((parte - 1) * BLOCO + 1).padStart(2, "0")}`;
+  const fim = parte === n ? fimDoMes(e.mes) : `${e.mes}-${String(parte * BLOCO).padStart(2, "0")}`;
+  return { ini, fim: [fim, hoje].sort()[0], fimBulk: fim };
+}
+function anterior(e: Estado): Estado {
+  const parte = Math.min(e.parte ?? partes(e.mes), partes(e.mes));
+  if (parte > 1) return { ...e, parte: parte - 1, op: null };
+  const mes = addMes(e.mes, -1);
+  return { ...e, mes, parte: partes(mes), op: null };
+}
 async function historico(store: string, body: { desde?: string; ate?: string; restart?: boolean; recalcular_custo?: boolean }) {
   const chave = `vendas_diarias_hist:${store}`;
   const { data: st } = await supabase.from("sync_state").select("cursor").eq("source", chave).maybeSingle();
   const hoje = diaSP(new Date().toISOString());
-  let estado: { mes: string; primeiro: string; op: string | null; concluido?: string; recalcular_custo?: boolean } =
-    st?.cursor && !body.restart ? JSON.parse(st.cursor) : { mes: (body.ate ?? hoje).slice(0, 7), primeiro: (body.desde ?? "2025-01-01").slice(0, 7), op: null, recalcular_custo: !!body.recalcular_custo };
+  let estado: Estado =
+    st?.cursor && !body.restart ? JSON.parse(st.cursor) : { mes: (body.ate ?? hoje).slice(0, 7), parte: partes((body.ate ?? hoje).slice(0, 7)), primeiro: (body.desde ?? "2025-01-01").slice(0, 7), op: null, recalcular_custo: !!body.recalcular_custo };
   if (estado.concluido === "sim") return { status: "concluido" };
   const gql = await conexao(store);
   let gravados = 0;
   if (estado.op) {
     const data = await gql(`query ($id: ID!) { node(id: $id) { ... on BulkOperation { status errorCode url } } }`, { id: estado.op });
     const op = data.node;
-    if (op.status === "CREATED" || op.status === "RUNNING") return { status: "rodando", mes: estado.mes };
+    if (op.status === "CREATED" || op.status === "RUNNING") return { status: "rodando", mes: estado.mes, parte: estado.parte };
     if (op.status !== "COMPLETED") throw new Error(`operação ${op.status} ${op.errorCode ?? ""} no mês ${estado.mes}`);
-    const inicio = `${estado.mes}-01`;
-    const fim = [fimDoMes(estado.mes), hoje].sort()[0];
+    const { ini, fim } = faixa(estado, hoje);
     const lido = await lerBulk(store, op.url);
     // mês fechado (antes do mês atual): mantém o custo já gravado; "recalcular_custo": true no cursor refaz o custo
     const congelar = estado.mes < hoje.slice(0, 7) && !estado.recalcular_custo;
     await gravarEstornos(lido.estornos);
-    gravados = await gravar(store, inicio, fim, lido.dias, congelar);
-    try { await gravarPF(store, inicio, fim, lido.pfs, congelar); } catch (e) { console.error(e); }
-    try { await gravarExtras(store, inicio, fim, lido.pags, lido.sem, congelar); } catch (e) { console.error(e); }
-    estado = { ...estado, mes: addMes(estado.mes, -1), op: null };
+    gravados = await gravar(store, ini, fim, lido.dias, congelar);
+    try { await gravarPF(store, ini, fim, lido.pfs, congelar); } catch (e) { console.error(e); }
+    try { await gravarExtras(store, ini, fim, lido.pags, lido.sem, congelar); } catch (e) { console.error(e); }
+    estado = anterior(estado);
   }
-  if (estado.mes >= estado.primeiro) estado.op = await abrirBulk(gql, `${estado.mes}-01`, fimDoMes(estado.mes));
-  else estado.concluido = "sim";
+  if (estado.mes >= estado.primeiro) {
+    const { ini, fimBulk } = faixa(estado, hoje);
+    estado.op = await abrirBulk(gql, ini, fimBulk);
+  } else estado.concluido = "sim";
   await supabase.from("sync_state").upsert({ source: chave, cursor: JSON.stringify(estado), last_run_at: new Date().toISOString() });
-  return { status: estado.concluido ? "concluido" : "proximo", mes: estado.mes, dias_gravados: gravados };
+  return { status: estado.concluido ? "concluido" : "proximo", mes: estado.mes, parte: estado.parte, dias_gravados: gravados };
 }
 
 async function authorized(req: Request): Promise<boolean> {
