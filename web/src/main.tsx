@@ -28,6 +28,13 @@ import { GrokConfig } from "./pages/time/Grok";
 import { Utms } from "./pages/Utms";
 import { Comunicacao } from "./pages/Comunicacao";
 import { Trocas } from "./pages/Trocas";
+import { FinanceiroShell } from "./pages/financeiro/Shell";
+import { FinGeral } from "./pages/financeiro/Geral";
+import { FinFornecedor } from "./pages/financeiro/Fornecedor";
+import { FinCanal } from "./pages/financeiro/Canal";
+import { FinFrete } from "./pages/financeiro/Frete";
+import { FinDemais } from "./pages/financeiro/Demais";
+import { FinConciliacao } from "./pages/financeiro/Conciliacao";
 
 /** Tela inicial: o administrador cai no Início; os demais, no Resumo (ou na primeira tela liberada). */
 function Entrada() {
@@ -57,6 +64,14 @@ ReactDOM.createRoot(document.getElementById("root")!).render(
               {/* endereços antigos */}
               <Route path="links" element={<Navigate to="/geral/links" replace />} />
               <Route path="ajustes" element={<Navigate to="/geral/ajustes" replace />} />
+              <Route path="financeiro" element={<FinanceiroShell />}>
+                <Route index element={<FinGeral />} />
+                <Route path="fornecedor" element={<FinFornecedor />} />
+                <Route path="canal" element={<FinCanal />} />
+                <Route path="frete" element={<FinFrete />} />
+                <Route path="demais" element={<FinDemais />} />
+                <Route path="conciliacao" element={<FinConciliacao />} />
+              </Route>
               <Route path="time" element={<Tarefas />} />
               <Route path="time/produtos" element={<ProdutosCriacao />} />
               <Route path="time/ideias" element={<Ideias />} />

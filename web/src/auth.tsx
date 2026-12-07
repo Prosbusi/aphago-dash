@@ -2,8 +2,9 @@ import { createContext, useContext, useEffect, useState, type ReactNode } from "
 import type { Session } from "@supabase/supabase-js";
 import { supabase } from "./lib/supabase";
 import { Farolzinho } from "./components/Farolzinho";
+import { EMAIL_FINANCEIRO } from "./lib/financeiro";
 
-type AuthState = { session: Session; isAdmin: boolean; telas: Set<string>; pode: (chave: string) => boolean };
+type AuthState = { session: Session; isAdmin: boolean; isFinanceiro: boolean; telas: Set<string>; pode: (chave: string) => boolean };
 const AuthCtx = createContext<AuthState | null>(null);
 export const useAuth = () => useContext(AuthCtx)!;
 
@@ -75,7 +76,7 @@ export function AuthGate({ children }: { children: ReactNode }) {
   const telas = new Set(access!.telas);
   const admin = access!.admin;
   return (
-    <AuthCtx.Provider value={{ session, isAdmin: admin, telas, pode: (chave: string) => admin || telas.has(chave) }}>
+    <AuthCtx.Provider value={{ session, isAdmin: admin, isFinanceiro: (session.user.email ?? "").toLowerCase() === EMAIL_FINANCEIRO, telas, pode: (chave: string) => admin || telas.has(chave) }}>
       {children}
     </AuthCtx.Provider>
   );

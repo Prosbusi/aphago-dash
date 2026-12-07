@@ -127,7 +127,7 @@ function Grupo({ grupo, visivel, pathname }: { grupo: GrupoMenu; visivel: (i: It
 export function Layout() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const { session, pode, isAdmin } = useAuth();
+  const { session, pode, isAdmin, isFinanceiro } = useAuth();
 
   // Ao abrir o Pharol (atalho do celular, favorito ou aba restaurada), o administrador começa no Início
   // quando a página aberta é uma tela de entrada (Resumo ou Visão geral da loja). Links para outras telas são respeitados.
@@ -182,14 +182,19 @@ export function Layout() {
 
   const visivel = (i: ItemMenu): boolean => {
     if (i.emBreve) return true;
+    if (i.financeiro && !isFinanceiro) return false;
     if (i.filhos) return i.filhos.some(visivel);
+    if (i.financeiro) return true;
     if (i.admin) return isAdmin;
     return i.chave ? pode(i.chave) : true;
   };
   const menu = montarMenu(loja, pendentes);
 
   const tela = telaDaRota(pathname);
-  const bloqueada = (tela && !pode(tela.chave)) || ((pathname === "/geral/acessos" || pathname === "/geral/inicio") && !isAdmin);
+  const bloqueada =
+    (tela && !pode(tela.chave)) ||
+    ((pathname === "/geral/acessos" || pathname === "/geral/inicio") && !isAdmin) ||
+    (pathname.startsWith("/financeiro") && !isFinanceiro);
   const primeira = AREAS.flatMap((a) => a.telas).find((t) => pode(t.chave))?.rota ?? (isAdmin ? "/geral/inicio" : null);
   const inicial = (session.user.email ?? "?").slice(0, 1).toUpperCase();
 

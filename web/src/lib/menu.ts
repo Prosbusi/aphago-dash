@@ -10,6 +10,8 @@ export type ItemMenu = {
   /** Chave de acesso (tela Acessos). Sem chave = todos veem. */
   chave?: string;
   admin?: boolean;
+  /** Só o login do financeiro (lpitelli@gmail.com) vê. */
+  financeiro?: boolean;
   emBreve?: boolean;
   contador?: number;
   filhos?: ItemMenu[];
@@ -46,6 +48,24 @@ export function montarMenu(loja: StoreId, pendentes: number): { principal: Grupo
           { label: "Produtos", icone: "produtos", to: `${L}/produtos`, chave: `${loja}:produtos` },
           { label: "Cupons", icone: "cupom", to: `${L}/cupons`, chave: `${loja}:cupons` },
           { label: "Gastos com IA", icone: "gastos", to: `${L}/ia`, chave: `${loja}:ia` },
+        ],
+      },
+      {
+        titulo: "Financeiro",
+        itens: [
+          {
+            label: "Financeiro",
+            icone: "financeiro",
+            financeiro: true,
+            filhos: [
+              { label: "Geral", icone: "financeiro", to: "/financeiro", end: true, financeiro: true },
+              { label: "Fornecedor", icone: "financeiro", to: "/financeiro/fornecedor", financeiro: true },
+              { label: "Canal", icone: "financeiro", to: "/financeiro/canal", financeiro: true },
+              { label: "Frete", icone: "financeiro", to: "/financeiro/frete", financeiro: true },
+              { label: "Demais gastos", icone: "financeiro", to: "/financeiro/demais", financeiro: true },
+              { label: "Conciliação", icone: "financeiro", to: "/financeiro/conciliacao", financeiro: true },
+            ],
+          },
         ],
       },
       {
