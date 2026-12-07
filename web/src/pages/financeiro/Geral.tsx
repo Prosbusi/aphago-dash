@@ -104,6 +104,11 @@ function ResumoFrete() {
       <div><div className="text-xs text-muted">Cobrado dos clientes</div><div className="font-bold text-bom">{brl(cobrado)}</div></div>
       <div><div className="text-xs text-muted">Pago aos fornecedores</div><div className="font-bold">{brl(pago)}</div></div>
       <div><div className="text-xs text-muted">{saldo > 0 ? "Prejuízo com frete" : "Ganho com frete"}</div><div className={`font-bold ${saldo > 0 ? "text-ruim" : "text-bom"}`}>{brl(Math.abs(saldo))}</div></div>
+      {pago === 0 && cobrado > 0 && (
+        <p className="m-0 text-xs font-semibold text-ruim sm:col-span-3">
+          Ainda não há frete pago neste mês: o ganho com frete e o lucro ficam altos até você subir as planilhas (aba Frete) e lançar as recargas da Frenet.
+        </p>
+      )}
     </div>
   );
 }
