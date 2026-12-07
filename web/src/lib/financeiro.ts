@@ -484,7 +484,7 @@ function lerCsv(texto: string): Tabela {
   };
   const todas = linhasBrutas.map(partir);
   // cabeçalho: primeira linha com 2+ colunas de texto (extratos têm linhas de título antes)
-  const largura = Math.max(...todas.map((l) => l.length));
+  const largura = todas.reduce((m, l) => Math.max(m, l.length), 0); // sem spread: planilhas com 100 mil+ linhas estouram a pilha
   let iCab = todas.findIndex((l) => l.filter((c) => c && lerNumero(c) == null).length >= Math.min(2, largura));
   if (iCab < 0) iCab = 0;
   return { cabecalho: todas[iCab].map((c, i) => c || `Coluna ${i + 1}`), linhas: todas.slice(iCab + 1).filter((l) => l.some((c) => c)) };
@@ -574,7 +574,7 @@ async function lerXlsx(buf: ArrayBuffer): Promise<Tabela> {
   let iCab = cheias.findIndex((l) => l.filter((c) => c && lerNumero(c) == null).length >= 2);
   if (iCab < 0) iCab = 0;
   const cab = cheias[iCab] ?? [];
-  const largura = Math.max(cab.length, ...cheias.map((l) => l.length));
+  const largura = cheias.reduce((m, l) => Math.max(m, l.length), cab.length);
   return {
     cabecalho: Array.from({ length: largura }, (_, i) => cab[i] || `Coluna ${i + 1}`),
     linhas: cheias.slice(iCab + 1),
