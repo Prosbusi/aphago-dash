@@ -1,3 +1,4 @@
+// Aba Appmax do Financeiro (só lpitelli@gmail.com).
 // Financeiro › Appmax: controle do que a Appmax cobra além da taxa normal (mínimos, recuperação de vendas,
 // chargebacks, mensagens). Vem da planilha de pedidos da Appmax e de lançamentos desta tela. Não entra no lucro.
 import { useEffect, useMemo, useState } from "react";
