@@ -104,7 +104,7 @@ export function FinanceiroShell() {
     const manuais = linhasManuais(lancs, mes, usd).filter((l) => lojas.includes(l.store));
     const autos = resumo.lojas
       .filter((r) => lojas.includes(r.store))
-      .flatMap((r) => linhasAutomaticas(r, resumo.lojas, mes, manuais.some((m) => m.store === r.store && m.secao === "gateways")));
+      .flatMap((r) => linhasAutomaticas(r, resumo.lojas, mes));
     return [...autos, ...manuais];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resumo, lancs, mes, usd, loja]);

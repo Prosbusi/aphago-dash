@@ -1,9 +1,77 @@
 -- Lucro com os custos reais do Financeiro (gateway, apps e imposto).
--- Em cada mês e loja, se houver lançamento na seção do Financeiro, ele substitui a estimativa:
---   Gateways de Pagamento → no lugar de 3,5% das vendas (dividido pelos dias pelas vendas do dia)
---   Apps Shopify e Afins   → no lugar de 5% das vendas (dividido igualmente pelos dias do mês)
---   Impostos               → no lugar de 14% do lucro bruto (dividido pelos dias pelas vendas do dia)
--- Sem lançamento na seção naquele mês, continua a estimativa. IA segue separada (tela Gastos com IA).
+-- Gateway: taxa da Appmax calculada pedido a pedido (fin_pedido_pagamento, gravada pela coleta vendas-diarias)
+--   + lançamentos da seção Gateways de Pagamento (saques, chargebacks…), divididos pelos dias pelas vendas.
+--   Dias sem pedido coletado ainda usam a estimativa de 3,5% das vendas.
+-- Apps: lançamentos da seção Apps Shopify e Afins (divididos igualmente pelos dias do mês); sem lançamento no mês, 5% das vendas.
+-- Imposto: lançamentos da seção Impostos (divididos pelos dias pelas vendas); sem lançamento no mês, 14% do lucro bruto.
+-- IA segue separada (tela Gastos com IA).
+
+-- Taxa do gateway por pedido pago (Appmax: cartão por parcela + R$ 0,99; Pix 0,98% + R$ 0,99; boleto R$ 3,49 + R$ 0,99)
+create table public.fin_pedido_pagamento (
+  store         text not null references public.stores (store),
+  order_id      text not null,
+  pedido        text,
+  dia           date not null,
+  total         numeric(12, 2) not null default 0,
+  metodo        text not null,
+  parcelas      int,
+  gateway       text,
+  taxa          numeric(12, 2) not null default 0,
+  primary key (store, order_id)
+);
+create index on public.fin_pedido_pagamento (store, dia);
+alter table public.fin_pedido_pagamento enable row level security;
+create policy "financeiro le" on public.fin_pedido_pagamento for select to authenticated using ((select public.is_financeiro()));
+
+-- Itens vendidos sem custo cadastrado na variante da Shopify
+create table public.fin_itens_sem_custo (
+  store       text not null references public.stores (store),
+  order_id    text not null,
+  line_id     text not null,
+  pedido      text,
+  dia         date not null,
+  product_id  text,
+  titulo      text not null default '',
+  variante    text,
+  sku         text,
+  vendor      text not null default '',
+  qtd         int not null default 0,
+  receita     numeric(12, 2) not null default 0,
+  primary key (store, order_id, line_id)
+);
+create index on public.fin_itens_sem_custo (store, dia);
+alter table public.fin_itens_sem_custo enable row level security;
+create policy "financeiro le" on public.fin_itens_sem_custo for select to authenticated using ((select public.is_financeiro()));
+
+create or replace function public.fin_sem_custo(p_mes date)
+returns table (store text, product_id text, titulo text, fornecedor text, itens bigint, pedidos bigint, receita numeric, variantes text[], skus text[], ultimo date)
+language sql stable security definer set search_path = '' as $$
+  select i.store, i.product_id, max(i.titulo), public.fin_fornecedor(max(i.vendor)), sum(i.qtd), count(distinct i.order_id), round(sum(i.receita), 2),
+         (array_agg(distinct i.variante) filter (where i.variante is not null))[1:6], (array_agg(distinct i.sku) filter (where i.sku is not null and i.sku <> ''))[1:6], max(i.dia)
+  from public.fin_itens_sem_custo i
+  where public.is_financeiro() and i.dia >= date_trunc('month', p_mes)::date and i.dia < (date_trunc('month', p_mes) + interval '1 month')::date
+  group by i.store, i.product_id
+  order by 5 desc;
+$$;
+revoke execute on function public.fin_sem_custo(date) from anon, public;
+grant execute on function public.fin_sem_custo(date) to authenticated;
+
+-- Financeiro › Geral: taxa da Appmax por método e estimativa dos dias ainda sem pedido coletado
+do $do$
+declare d text;
+begin
+  d := pg_get_functiondef('public.fin_mes(date)'::regprocedure);
+  d := replace(d, $x$'frete_cobrado', (select$x$, $x$'appmax', (select coalesce(jsonb_agg(a order by a.taxa desc), '[]'::jsonb) from (
+          select pp.metodo, count(*) as pedidos, round(sum(pp.total), 2) as volume, round(sum(pp.taxa), 2) as taxa
+          from public.fin_pedido_pagamento pp where pp.store = s.store and pp.dia between ini and fim group by 1) a),
+      'gateway_estimado', (select round(coalesce(sum(0.035 * (v.vendas - coalesce((select sum(e.valor) from public.estornos e where e.store = s.store and e.dia = v.dia), 0))), 0), 2)
+          from public.vendas_diarias v where v.store = s.store and v.dia between ini and fim and v.vendas > 0
+            and not exists (select 1 from public.fin_pedido_pagamento pp where pp.store = s.store and pp.dia = v.dia)),
+      'frete_cobrado', (select$x$);
+  if position('gateway_estimado' in d) = 0 then raise exception 'fin_mes: trecho não encontrado'; end if;
+  execute d;
+end
+$do$;
 
 -- Cotação do dólar usada nos lançamentos em US$ (a tela Financeiro grava)
 create table if not exists public.fin_config (
@@ -59,18 +127,19 @@ language sql stable security definer set search_path = '' as $$
       coalesce(v.vendas, 0) - coalesce((select sum(e.valor) from public.estornos e where e.store = p_store and e.dia = d.dia), 0) as vendas,
       coalesce(public.custo_produto_dia(v), 0) as custo,
       coalesce(mk.total, 0) as marketing, coalesce(mk.meta, 0) as meta,
-      r.gateway as g_real, r.apps as a_real, r.imposto as i_real, vm.vendas as vendas_mes, vm.n_dias
+      r.gateway as g_real, r.apps as a_real, r.imposto as i_real, vm.vendas as vendas_mes, vm.n_dias,
+      pg.taxa as g_appmax
     from dias d
     left join public.vendas_diarias v on v.store = p_store and v.dia = d.dia
     left join mk on mk.dia = d.dia
     left join reais r on r.mes = d.mes
     left join vendas_mes vm on vm.mes = d.mes
+    left join (select pp.dia, sum(pp.taxa) as taxa from public.fin_pedido_pagamento pp where pp.store = p_store and pp.dia between p_inicio and p_fim group by 1) pg on pg.dia = d.dia
   ),
   calc as (
     select b.*,
-      case when b.g_real is not null
-        then case when b.vendas_mes > 0 then b.g_real * b.vendas / b.vendas_mes else b.g_real / b.n_dias end
-        else 0.035 * b.vendas end as g,
+      coalesce(b.g_appmax, 0.035 * b.vendas)
+        + case when b.g_real is null then 0 when b.vendas_mes > 0 then b.g_real * b.vendas / b.vendas_mes else b.g_real / b.n_dias end as g,
       case when b.a_real is not null then b.a_real / b.n_dias else 0.05 * b.vendas end as a,
       case when b.i_real is not null
         then case when b.vendas_mes > 0 then b.i_real * b.vendas / b.vendas_mes else b.i_real / b.n_dias end
@@ -79,7 +148,7 @@ language sql stable security definer set search_path = '' as $$
     from base b
   )
   select round(coalesce(sum(c.g), 0), 2), round(coalesce(sum(c.a), 0), 2), round(coalesce(sum(c.i), 0), 2),
-         bool_or(c.g_real is not null), bool_or(c.a_real is not null), bool_or(c.i_real is not null)
+         bool_or(c.g_real is not null or c.g_appmax is not null), bool_or(c.a_real is not null), bool_or(c.i_real is not null)
   from calc c;
 $$;
 revoke execute on function public.custos_operacao(text, date, date) from anon, public;

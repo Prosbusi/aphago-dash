@@ -11,7 +11,7 @@ import { useFin } from "./Shell";
 async function linhasDoMes(mes: string, usd: number): Promise<Linha[]> {
   const [r, ls] = await Promise.all([carregarResumo(mes), carregarLancamentos(mes, ["aphago", "abrasso"])]);
   const manuais = linhasManuais(ls, mes, usd);
-  const autos = r.lojas.flatMap((x) => linhasAutomaticas(x, r.lojas, mes, manuais.some((m) => m.store === x.store && m.secao === "gateways")));
+  const autos = r.lojas.flatMap((x) => linhasAutomaticas(x, r.lojas, mes));
   return [...autos, ...manuais];
 }
 
