@@ -131,6 +131,8 @@ export function FinAppmax() {
             </p>
           </Card>
 
+          <Recuperados />
+
           <Extras extras={exDoMes} onMudou={recarregar} />
 
           <Card title="Pedidos">
@@ -342,6 +344,91 @@ function Importar({ onImportado }: { onImportado: () => void }) {
         </div>
       )}
       {estado && <p role={estado.tipo === "erro" ? "alert" : "status"} className={`mb-0 mt-3 text-sm ${estado.tipo === "erro" ? "text-ruim" : "text-bom"}`}>{estado.texto}</p>}
+    </Card>
+  );
+}
+
+type Recuperado = {
+  appmax_id: string; store: Loja; dia: string; tipo: string; valor: number; comissao: number; pedido: string | null; criado_em: string | null;
+  tentativa_em: string | null; tentativa_status: string | null; minutos_depois: number | null; primeira_origem: string | null;
+  ultima_origem: string | null; ultima_campanha: string | null; visitas: number | null; classe: string;
+};
+const CLASSES: Record<string, { nome: string; dica: string }> = {
+  appmax: { nome: "Voltou pela Appmax (provável)", dica: "Tinha tentativa sem pagar antes e a última visita não veio de nenhum canal (link direto, típico da mensagem)." },
+  outro_canal: { nome: "Voltou por outro canal", dica: "Tinha tentativa antes, mas a última visita veio de um canal seu (anúncio, Google, Instagram…)." },
+  sem_tentativa: { nome: "Sem tentativa anterior", dica: "Não achamos pedido sem pagar do mesmo e-mail nos 7 dias antes." },
+  sem_pedido: { nome: "Pedido não encontrado na Shopify", dica: "O pedido da Appmax ainda não foi ligado a um pedido da Shopify (coleta em andamento ou pedido antigo)." },
+};
+const horas = (m: number | null) => (m == null ? "" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
+
+/** Vendas que a Appmax cobrou como recuperadas, com a jornada do pedido na Shopify. */
+function Recuperados() {
+  const { mes, lojas } = useFin();
+  const [lista, setLista] = useState<Recuperado[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    setLista(null);
+    supabase.rpc("fin_appmax_recuperados", { p_mes: mesData(mes) }).then(({ data, error }) => {
+      if (!vivo) return;
+      if (error) setErro(error.message);
+      else setLista(((data ?? []) as Recuperado[]).map((r) => ({ ...r, valor: +r.valor, comissao: +r.comissao })));
+    });
+    return () => { vivo = false; };
+  }, [mes]);
+  const itens = (lista ?? []).filter((r) => lojas.includes(r.store));
+  return (
+    <Card title="Vendas recuperadas: veio mesmo da Appmax?" extra={lista ? `${itens.length} vendas · ${brl(itens.reduce((a, r) => a + r.comissao, 0))} de comissão` : undefined}>
+      <p className="mb-2 mt-1 text-sm text-muted">
+        A planilha da Appmax não traz UTM. O Pharol liga cada venda recuperada ao pedido da Shopify e olha a jornada: se houve tentativa sem pagar antes e por onde o cliente voltou.
+      </p>
+      {erro && <p className="text-sm text-ruim">{erro}</p>}
+      {!lista ? <Loading /> : !itens.length ? <Empty>Nenhuma venda recuperada na planilha deste mês.</Empty> : (
+        <>
+          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-4">
+            {Object.entries(CLASSES).map(([k, c]) => {
+              const g = itens.filter((r) => r.classe === k);
+              return (
+                <div key={k} title={c.dica} className="rounded-xl border border-line px-3 py-2.5">
+                  <div className="text-[13px] font-semibold">{c.nome}</div>
+                  <div className="text-lg font-extrabold">{num(g.length)} <span className="text-sm font-semibold text-muted">· {brl(g.reduce((a, r) => a + r.comissao, 0))}</span></div>
+                  <div className="text-[11.5px] text-muted">{c.dica}</div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="-mx-2 overflow-x-auto">
+            <table className="w-full min-w-[820px] border-collapse text-sm">
+              <thead>
+                <tr className="text-left text-xs text-muted">
+                  <th className="px-2 py-2 font-semibold">Pedido</th>
+                  <th className="px-2 py-2 font-semibold">Dia</th>
+                  <th className="px-2 py-2 text-right font-semibold">Venda</th>
+                  <th className="px-2 py-2 text-right font-semibold">Comissão</th>
+                  <th className="px-2 py-2 font-semibold">Tentativa antes</th>
+                  <th className="px-2 py-2 font-semibold">Primeira origem</th>
+                  <th className="px-2 py-2 font-semibold">Última origem</th>
+                  <th className="px-2 py-2 font-semibold">Leitura</th>
+                </tr>
+              </thead>
+              <tbody>
+                {itens.map((r) => (
+                  <tr key={r.appmax_id} className="border-t border-line">
+                    <td className="px-2 py-2"><span className="font-semibold">{r.pedido ?? "—"}</span> <span className="text-xs text-muted">Appmax {r.appmax_id}</span></td>
+                    <td className="px-2 py-2">{ddmm(r.dia)}</td>
+                    <td className="px-2 py-2 text-right">{brl(r.valor)}</td>
+                    <td className="px-2 py-2 text-right font-bold">{brl(r.comissao)}</td>
+                    <td className="px-2 py-2">{r.tentativa_em ? `${horas(r.minutos_depois)} antes` : "—"}</td>
+                    <td className="px-2 py-2">{r.primeira_origem ?? "—"}</td>
+                    <td className="px-2 py-2">{r.ultima_origem ?? "—"}{r.ultima_campanha ? <div className="text-xs text-muted">{r.ultima_campanha}</div> : null}</td>
+                    <td className="px-2 py-2 text-xs">{CLASSES[r.classe]?.nome ?? r.classe}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </Card>
   );
 }
