@@ -63,6 +63,7 @@ export function montarMenu(loja: StoreId, pendentes: number): { principal: Grupo
               { label: "Canal", icone: "financeiro", to: "/financeiro/canal", financeiro: true },
               { label: "Frete", icone: "financeiro", to: "/financeiro/frete", financeiro: true },
               { label: "Demais gastos", icone: "financeiro", to: "/financeiro/demais", financeiro: true },
+              { label: "Appmax", icone: "financeiro", to: "/financeiro/appmax", financeiro: true },
               { label: "Conciliação", icone: "financeiro", to: "/financeiro/conciliacao", financeiro: true },
             ],
           },

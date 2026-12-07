@@ -202,4 +202,4 @@ begin
 end
 $do$;
 
-drop function public.lucro_calc(numeric, numeric, numeric, numeric, numeric);
+drop function if exists public.lucro_calc(numeric, numeric, numeric, numeric, numeric);
