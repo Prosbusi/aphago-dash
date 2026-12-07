@@ -2,6 +2,7 @@
 // Venda = valor original do pedido pago (pago, parcialmente reembolsado ou reembolsado), no dia do pedido (São Paulo).
 // Estorno = cada reembolso, no dia em que foi feito (tabela estornos), como no relatório de vendas da Shopify.
 // Custo = custo atual da variante na Shopify (inventoryItem.unitCost) × quantidade atual da linha.
+// Também grava fin_pedido_fornecedor (custo e frete cobrado por pedido × fornecedor) para o Financeiro.
 // Corpo: { store, mode }
 //   mode "recente" (padrão): hoje e os 2 dias anteriores, por consulta paginada.
 //   mode "historico": { desde, ate, restart? } — operações em massa (bulk) mês a mês, do mais recente para trás; chame de novo até "concluido".
@@ -87,6 +88,46 @@ async function gravar(store: string, desde: string, ate: string, dias: Map<strin
   return rows.length;
 }
 
+// Financeiro: custo e frete cobrado por pedido × fornecedor (tabela fin_pedido_fornecedor).
+// O frete cobrado do cliente é dividido entre os fornecedores do pedido pela receita de cada um.
+type PF = { store: string; order_id: string; pedido: string | null; dia: string; vendor: string; itens: number; receita: number; custo: number; receita_sem_custo: number; itens_sem_custo: number; frete_cobrado: number };
+type PedidoPF = { store: string; order_id: string; pedido: string | null; dia: string; frete: number; porVendor: Map<string, PF> };
+function novoPedidoPF(store: string, o: { id: string; name?: string; createdAt: string; totalShippingPriceSet?: unknown }): PedidoPF {
+  // deno-lint-ignore no-explicit-any
+  return { store, order_id: o.id, pedido: o.name ? o.name.replace(/^#/, "").toUpperCase() : null, dia: diaSP(o.createdAt), frete: money(o.totalShippingPriceSet as any), porVendor: new Map() };
+}
+function linhaPF(p: PedidoPF, vendor: string, qtd: number, receita: number, custoUnit: number | null) {
+  const v = vendor ?? "";
+  const r = p.porVendor.get(v) ?? { store: p.store, order_id: p.order_id, pedido: p.pedido, dia: p.dia, vendor: v, itens: 0, receita: 0, custo: 0, receita_sem_custo: 0, itens_sem_custo: 0, frete_cobrado: 0 };
+  r.itens += qtd;
+  r.receita += receita;
+  if (custoUnit != null && custoUnit > 0) r.custo += custoUnit * qtd;
+  else if (qtd > 0) { r.receita_sem_custo += receita; r.itens_sem_custo += qtd; }
+  p.porVendor.set(v, r);
+}
+function fecharPF(p: PedidoPF): PF[] {
+  const linhas = [...p.porVendor.values()].filter((r) => r.itens > 0 || r.receita > 0);
+  const totR = linhas.reduce((a, r) => a + r.receita, 0);
+  const totI = linhas.reduce((a, r) => a + r.itens, 0);
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  for (const r of linhas) {
+    const parte = totR > 0 ? r.receita / totR : totI > 0 ? r.itens / totI : 1 / linhas.length;
+    r.frete_cobrado = r2(p.frete * parte);
+    r.receita = r2(r.receita); r.custo = r2(r.custo); r.receita_sem_custo = r2(r.receita_sem_custo);
+  }
+  return linhas;
+}
+async function gravarPF(store: string, desde: string, ate: string, linhas: PF[]) {
+  const { error: e1 } = await supabase.from("fin_pedido_fornecedor").delete().eq("store", store).gte("dia", desde).lte("dia", ate);
+  if (e1) throw new Error(`fin_pedido_fornecedor: ${e1.message}`);
+  const agora = new Date().toISOString();
+  const rows = linhas.map((l) => ({ ...l, atualizado_em: agora }));
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await supabase.from("fin_pedido_fornecedor").upsert(rows.slice(i, i + 500), { onConflict: "store,order_id,vendor" });
+    if (error) throw new Error(`fin_pedido_fornecedor: ${error.message}`);
+  }
+}
+
 type Estorno = { refund_id: string; store: string; order_id: string; pedido: string | null; pedido_dia: string; dia: string; valor: number; cancelado: boolean; atualizado_em: string };
 // deno-lint-ignore no-explicit-any
 function estornosDoPedido(store: string, o: any): Estorno[] {
@@ -116,8 +157,9 @@ query ($after: String, $q: String!) {
     nodes {
       id name createdAt cancelledAt displayFinancialStatus
       totalPriceSet { shopMoney { amount } }
+      totalShippingPriceSet { shopMoney { amount } }
       refunds(first: 10) { id createdAt totalRefundedSet { shopMoney { amount } } }
-      lineItems(first: 25) { nodes { currentQuantity discountedTotalSet { shopMoney { amount } } variant { inventoryItem { unitCost { amount } } } } }
+      lineItems(first: 25) { nodes { currentQuantity discountedTotalSet { shopMoney { amount } } product { vendor } variant { inventoryItem { unitCost { amount } } } } }
     }
   }
 }`;
@@ -136,6 +178,7 @@ async function recente(store: string) {
   const desde = addDays(ate, -2);
   const dias = new Map<string, Dia>();
   const estornos: Estorno[] = [];
+  const pfs: PF[] = [];
   let after: string | null = null;
   do {
     const data = await gql(PAGINADA, { after, q: filtro(desde, ate) });
@@ -147,10 +190,14 @@ async function recente(store: string) {
       const d = dias.get(dia) ?? vazio();
       d.vendas += money(o.totalPriceSet);
       d.pedidos += 1;
+      const pf = novoPedidoPF(store, o);
       for (const li of o.lineItems.nodes) {
         const custo = li.variant?.inventoryItem?.unitCost?.amount;
-        somarLinha(d, li.currentQuantity ?? 0, money(li.discountedTotalSet), custo != null ? Number(custo) : null);
+        const c = custo != null ? Number(custo) : null;
+        somarLinha(d, li.currentQuantity ?? 0, money(li.discountedTotalSet), c);
+        linhaPF(pf, li.product?.vendor ?? "", li.currentQuantity ?? 0, money(li.discountedTotalSet), c);
       }
+      pfs.push(...fecharPF(pf));
       dias.set(dia, d);
     }
     after = data.orders.pageInfo.hasNextPage ? data.orders.pageInfo.endCursor : null;
@@ -166,7 +213,8 @@ async function recente(store: string) {
   // vendas primeiro: um problema nos estornos não pode deixar a venda do dia parada
   const gravados = await gravar(store, desde, ate, dias);
   await gravarEstornos(estornos);
-  return { desde, ate, dias: gravados, estornos: estornos.length };
+  try { await gravarPF(store, desde, ate, pfs); } catch (e) { console.error(e); }
+  return { desde, ate, dias: gravados, estornos: estornos.length, pedidos_fornecedor: pfs.length };
 }
 
 // Operação em massa (bulk) de um intervalo: devolve o id da operação.
@@ -176,8 +224,9 @@ async function abrirBulk(gql: Awaited<ReturnType<typeof conexao>>, desde: string
       edges { node {
         id name createdAt cancelledAt displayFinancialStatus
         totalPriceSet { shopMoney { amount } }
+        totalShippingPriceSet { shopMoney { amount } }
         refunds { id createdAt totalRefundedSet { shopMoney { amount } } }
-        lineItems { edges { node { currentQuantity discountedTotalSet { shopMoney { amount } } variant { inventoryItem { unitCost { amount } } } } } }
+        lineItems { edges { node { currentQuantity discountedTotalSet { shopMoney { amount } } product { vendor } variant { inventoryItem { unitCost { amount } } } } } }
       } }
     }
   }`;
@@ -195,7 +244,9 @@ async function lerBulk(store: string, url: string | null) {
   const dias = new Map<string, Dia>();
   const estornos: Estorno[] = [];
   const pedidos = new Map<string, Dia | null>();
-  if (!url) return { dias, estornos };
+  const pfMap = new Map<string, PedidoPF>();
+  const fechar = () => [...pfMap.values()].flatMap(fecharPF);
+  if (!url) return { dias, estornos, pfs: [] as PF[] };
   const res = await fetch(url);
   const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
   let resto = "";
@@ -206,7 +257,10 @@ async function lerBulk(store: string, url: string | null) {
       const d = pedidos.get(o.__parentId);
       if (!d) return;
       const custo = o.variant?.inventoryItem?.unitCost?.amount;
-      somarLinha(d, o.currentQuantity ?? 0, money(o.discountedTotalSet), custo != null ? Number(custo) : null);
+      const c = custo != null ? Number(custo) : null;
+      somarLinha(d, o.currentQuantity ?? 0, money(o.discountedTotalSet), c);
+      const pf = pfMap.get(o.__parentId);
+      if (pf) linhaPF(pf, o.product?.vendor ?? "", o.currentQuantity ?? 0, money(o.discountedTotalSet), c);
       return;
     }
     estornos.push(...estornosDoPedido(store, o));
@@ -217,6 +271,7 @@ async function lerBulk(store: string, url: string | null) {
     d.pedidos += 1;
     dias.set(dia, d);
     pedidos.set(o.id, d);
+    pfMap.set(o.id, novoPedidoPF(store, o));
   };
   for (;;) {
     const { value, done } = await reader.read();
@@ -227,7 +282,7 @@ async function lerBulk(store: string, url: string | null) {
     for (const p of partes) linha(p);
   }
   linha(resto);
-  return { dias, estornos };
+  return { dias, estornos, pfs: fechar() };
 }
 
 const fimDoMes = (mes: string) => addDays(`${addMes(mes, 1)}-01`, -1);
@@ -258,6 +313,7 @@ async function historico(store: string, body: { desde?: string; ate?: string; re
     const lido = await lerBulk(store, op.url);
     await gravarEstornos(lido.estornos);
     gravados = await gravar(store, inicio, fim, lido.dias);
+    try { await gravarPF(store, inicio, fim, lido.pfs); } catch (e) { console.error(e); }
     estado = { ...estado, mes: addMes(estado.mes, -1), op: null };
   }
   if (estado.mes >= estado.primeiro) estado.op = await abrirBulk(gql, `${estado.mes}-01`, fimDoMes(estado.mes));

@@ -7,6 +7,7 @@ const P: Record<string, JSX.Element> = {
   vendas: <><path d="M3 3v18h18" /><path d="m7 15 4-4 3 3 5-6" /></>,
   produtos: <><path d="M21 8 12 3 3 8v8l9 5 9-5z" /><path d="m3 8 9 5 9-5" /><path d="M12 13v8" /></>,
   cupom: <><path d="M3 7h18v3a2 2 0 0 0 0 4v3H3v-3a2 2 0 0 0 0-4z" /><path d="M14 7v2M14 11v2M14 15v2" /></>,
+  financeiro: <><rect x="2.5" y="6" width="19" height="13" rx="2" /><circle cx="12" cy="12.5" r="2.6" /><path d="M6 9.5h.01M18 15.5h.01" /><path d="M5 6V4.5h14V6" /></>,
   gastos: <><circle cx="9" cy="9" r="6" /><path d="M15.4 9.6A6 6 0 1 1 9.6 15.4" /></>,
   calendario: <><rect x="3" y="5" width="18" height="16" rx="2" /><path d="M3 10h18M8 3v4M16 3v4" /></>,
   vip: <><path d="M4 20l1.3-3.9A8 8 0 1 1 8 19z" /><path d="M9 10h6M9 13h4" /></>,
