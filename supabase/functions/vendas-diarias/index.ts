@@ -6,7 +6,7 @@
 // fin_pedido_pagamento (taxa da Appmax por pedido) e fin_itens_sem_custo (itens sem custo na Shopify).
 // Corpo: { store, mode }
 //   mode "recente" (padrão): hoje e os 2 dias anteriores, por consulta paginada.
-//   mode "historico": { desde, ate, restart? } — operações em massa (bulk) por metade de mês, do mais recente para trás; chame de novo até "concluido".
+//   mode "historico": { desde, ate, restart? } — operações em massa (bulk) em blocos de 5 dias, do mais recente para trás; chame de novo até "concluido".
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
 
 const API_VERSION = "2026-07";
@@ -379,24 +379,30 @@ function addMes(mes: string, n: number) {
   return d.toISOString().slice(0, 7);
 }
 
-// Histórico por metade de mês (1–15 e 16–fim), do mês atual para trás: um mês inteiro de Black Friday ou julho
-// estoura a memória da função. Cada chamada coleta a parte pronta e abre a anterior, até chegar em `desde`.
+// Histórico em blocos de 5 dias (1–5, 6–10, … 26–fim), do mês atual para trás: um mês inteiro (ou meio) de julho
+// ou Black Friday estoura o limite de processamento da função. Cada chamada coleta o bloco pronto e abre o anterior.
 type Estado = { mes: string; parte?: number; primeiro: string; op: string | null; concluido?: string; recalcular_custo?: boolean };
+const BLOCO = 5;
+const partes = (mes: string) => Math.ceil(Number(fimDoMes(mes).slice(8, 10)) / BLOCO);
 function faixa(e: Estado, hoje: string) {
-  const parte = e.parte ?? 2;
-  const ini = parte === 1 ? `${e.mes}-01` : `${e.mes}-16`;
-  const fim = parte === 1 ? `${e.mes}-15` : fimDoMes(e.mes);
+  const n = partes(e.mes);
+  const parte = Math.min(e.parte ?? n, n);
+  const ini = `${e.mes}-${String((parte - 1) * BLOCO + 1).padStart(2, "0")}`;
+  const fim = parte === n ? fimDoMes(e.mes) : `${e.mes}-${String(parte * BLOCO).padStart(2, "0")}`;
   return { ini, fim: [fim, hoje].sort()[0], fimBulk: fim };
 }
 function anterior(e: Estado): Estado {
-  return (e.parte ?? 2) === 2 ? { ...e, parte: 1, op: null } : { ...e, mes: addMes(e.mes, -1), parte: 2, op: null };
+  const parte = Math.min(e.parte ?? partes(e.mes), partes(e.mes));
+  if (parte > 1) return { ...e, parte: parte - 1, op: null };
+  const mes = addMes(e.mes, -1);
+  return { ...e, mes, parte: partes(mes), op: null };
 }
 async function historico(store: string, body: { desde?: string; ate?: string; restart?: boolean; recalcular_custo?: boolean }) {
   const chave = `vendas_diarias_hist:${store}`;
   const { data: st } = await supabase.from("sync_state").select("cursor").eq("source", chave).maybeSingle();
   const hoje = diaSP(new Date().toISOString());
   let estado: Estado =
-    st?.cursor && !body.restart ? JSON.parse(st.cursor) : { mes: (body.ate ?? hoje).slice(0, 7), parte: 2, primeiro: (body.desde ?? "2025-01-01").slice(0, 7), op: null, recalcular_custo: !!body.recalcular_custo };
+    st?.cursor && !body.restart ? JSON.parse(st.cursor) : { mes: (body.ate ?? hoje).slice(0, 7), parte: partes((body.ate ?? hoje).slice(0, 7)), primeiro: (body.desde ?? "2025-01-01").slice(0, 7), op: null, recalcular_custo: !!body.recalcular_custo };
   if (estado.concluido === "sim") return { status: "concluido" };
   const gql = await conexao(store);
   let gravados = 0;
