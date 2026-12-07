@@ -17,7 +17,8 @@ type Pedido = {
 type Extra = { id: number; store: Loja; mes: string; tipo: string; descricao: string | null; quantidade: number | null; valor: number };
 
 const APROVADO = "Pagamento Aprovado";
-const NOME_CAT: Record<string, string> = { minimo: "Taxa mínima", recuperacao: "Recuperação de vendas (AppMarketing ~20%)", outro: "Outras diferenças" };
+const NOME_CAT: Record<string, string> = { minimo: "Taxa mínima", desconto: "Desconto a mais sem explicação (~20% do produto)", outro: "Outras diferenças pequenas", recuperacao: "Venda recuperada pela Appmax" };
+const NOME_ORIGEM: Record<string, string> = { sale_recovery_pix_abandoned: "Pix abandonado", sale_recovery_cart_abandoned: "Carrinho abandonado", sale_recovery_bank_denied: "Negada pelo banco" };
 const TIPOS_EXTRA: { id: string; nome: string; unit?: number }[] = [
   { id: "recuperacao_pix", nome: "Recuperação de Pix pelo WhatsApp", unit: 1.99 },
   { id: "chargeback", nome: "Recuperação automática de chargeback", unit: 1.99 },
@@ -82,7 +83,7 @@ export function FinAppmax() {
   const totalExtras = exDoMes.reduce((a, e) => a + e.valor, 0);
   const alemDaTaxa = cobrada - padrao + totalExtras;
   const estornos = doMes.filter((p) => /estorn|chargeback|contest/i.test(p.status));
-  const lista = useMemo(() => aprov.filter((p) => p.categoria !== "ok").sort((a, b) => b.diferenca - a.diferenca), [aprov]);
+  const lista = useMemo(() => aprov.filter((p) => p.taxa_cobrada - p.taxa_padrao > 0.009).sort((a, b) => (b.taxa_cobrada - b.taxa_padrao) - (a.taxa_cobrada - a.taxa_padrao)), [aprov]);
 
   return (
     <>
@@ -106,7 +107,7 @@ export function FinAppmax() {
 
           <Card title={`De onde vem o que passa da taxa normal · ${nomeMes(mes)}`}>
             <ul className="m-0 mt-3 list-none divide-y divide-line p-0 text-sm">
-              {(["recuperacao", "minimo", "outro"] as const).map((c) => (
+              {(["desconto", "minimo", "outro"] as const).map((c) => (
                 <li key={c} className="flex items-center gap-3 py-2">
                   <span className="flex-1 font-semibold">{NOME_CAT[c]}</span>
                   <span className="w-24 text-right text-muted">{num(porCat(c).length)} pedidos</span>
@@ -126,10 +127,12 @@ export function FinAppmax() {
               })}
             </ul>
             <p className="mb-0 mt-3 text-xs text-muted">
-              Recuperação: o líquido do pedido veio cerca de 20% menor que a taxa normal (comissão da AppMarketing sobre a venda recuperada). Mínimo: R$ 1,00 no Pix e R$ 3,00 no cartão.
-              Mensagens de recuperação e tentativas de chargeback (R$ 1,99 cada) não aparecem na planilha de pedidos: lance abaixo pelo extrato da Appmax.
+              Desconto a mais: o líquido veio cerca de 20% do produto menor que a taxa normal, em pedidos que não são de recuperação (apareceu de março a junho de 2026). Mínimo: R$ 1,00 no Pix e R$ 3,00 no cartão.
+              Mensagens de recuperação e tentativas de chargeback (R$ 1,99 cada) não aparecem na planilha de pedidos: lance abaixo.
             </p>
           </Card>
+
+          <Recuperados />
 
           <Extras extras={exDoMes} onMudou={recarregar} />
 
@@ -250,11 +253,9 @@ function Extras({ extras, onMudou }: { extras: Extra[]; onMudou: () => void }) {
 }
 
 function Importar({ onImportado }: { onImportado: () => void }) {
-  const { loja } = useFin();
-  const [store, setStore] = useState<Loja>(loja === "total" ? "aphago" : loja);
   const [tab, setTab] = useState<Tabela | null>(null);
   const [arquivo, setArquivo] = useState("");
-  const [estado, setEstado] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
+  const [estado, setEstado] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
   const [enviando, setEnviando] = useState(false);
 
   async function abrir(f: File | undefined) {
@@ -262,55 +263,77 @@ function Importar({ onImportado }: { onImportado: () => void }) {
     setTab(null);
     if (!f) return;
     try {
+      setEstado({ tipo: "info", texto: "Lendo a planilha…" });
       const t = await lerArquivo(f);
       if (!t.cabecalho.includes("id_pedido") || !t.cabecalho.includes("total_liquido")) throw new Error("Não parece a planilha de pedidos da Appmax (faltam as colunas id_pedido e total_liquido).");
       setTab(t);
       setArquivo(f.name);
+      setEstado(null);
     } catch (e) {
       setEstado({ tipo: "erro", texto: e instanceof Error ? e.message : String(e) });
     }
   }
 
+  // Linhas de 2026 em diante (antes disso o Pharol não tem os pedidos para ligar)
   const linhas = useMemo(() => {
     if (!tab) return [];
     const i = (n: string) => tab.cabecalho.indexOf(n);
-    const c = { id: i("id_pedido"), venda: i("total_venda"), desc: i("desconto"), parc: i("parcelas"), liq: i("total_liquido"), juros: i("taxa_parcelamento"), frete: i("valor_frete"), tipo: i("tipo_pagamento"), status: i("status"), criado: i("criado_em"), pago: i("data_pagamento"), pv: i("pedido_venda") };
+    const c = { id: i("id_pedido"), venda: i("total_venda"), desc: i("desconto"), parc: i("parcelas"), liq: i("total_liquido"), juros: i("taxa_parcelamento"), frete: i("valor_frete"), tipo: i("tipo_pagamento"), status: i("status"), criado: i("criado_em"), pago: i("data_pagamento"), pv: i("pedido_venda"), origem: i("origem"), email: i("email") };
     const out = [];
     for (const l of tab.linhas) {
       const id = (l[c.id] ?? "").trim();
       const criado = (l[c.criado] ?? "").trim();
-      if (!id || !/^\d{4}-\d{2}-\d{2}/.test(criado)) continue;
+      if (!id || !/^\d{4}-\d{2}-\d{2}/.test(criado) || criado < "2026-01-01") continue;
       const venda = lerNumero(l[c.venda]) ?? 0, desconto = lerNumero(l[c.desc]) ?? 0, frete = lerNumero(l[c.frete]) ?? 0;
       const juros = lerNumero(l[c.juros]) ?? 0, liquido = lerNumero(l[c.liq]) ?? 0;
       const tp = (l[c.tipo] ?? "").toLowerCase();
       const tipo = /pix/.test(tp) ? "pix" : /boleto/.test(tp) ? "boleto" : /cart|cr[eé]d/.test(tp) ? "cartao" : "outro";
       const status = (l[c.status] ?? "").trim();
+      const origem = (l[c.origem] ?? "").trim() || null;
       const aprovado = status === APROVADO;
       const base = venda - desconto + frete;
       const cobrada = aprovado ? base - liquido : 0;
       const { padrao, minimo } = aprovado ? taxaTabela(tipo, base, juros) : { padrao: 0, minimo: 0 };
       const dif = cobrada - padrao - minimo;
-      const categoria = !aprovado ? "ok" : Math.abs(dif) < 0.05 ? (minimo > 0.004 ? "minimo" : "ok") : dif >= 5 ? "recuperacao" : "outro";
+      const categoria = !aprovado ? "ok"
+        : origem?.startsWith("sale_recovery") ? "recuperacao"
+        : Math.abs(dif) < 0.05 ? (minimo > 0.004 ? "minimo" : "ok")
+        : dif >= 5 ? "desconto" : "outro";
       const pago = (l[c.pago] ?? "").trim();
       out.push({
-        appmax_id: id, store, criado_em: `${criado.replace(" ", "T")}-03:00`, dia: criado.slice(0, 10), pago_em: /^\d{4}-/.test(pago) ? `${pago.replace(" ", "T")}-03:00` : null,
-        tipo, status, parcelas: Number(l[c.parc]) || null, venda: r2(venda), desconto: r2(desconto), frete: r2(frete), juros: r2(juros), liquido: r2(liquido),
-        taxa_cobrada: r2(cobrada), taxa_padrao: r2(padrao), minimo: r2(minimo), diferenca: r2(dif), categoria, pedido_venda: (l[c.pv] ?? "").trim() || null, arquivo,
-        importado_em: new Date().toISOString(),
+        email: (l[c.email] ?? "").trim().toLowerCase(),
+        row: {
+          appmax_id: id, criado_em: `${criado.replace(" ", "T")}-03:00`, dia: criado.slice(0, 10), pago_em: /^\d{4}-/.test(pago) ? `${pago.replace(" ", "T")}-03:00` : null,
+          tipo, status, origem, parcelas: Number(l[c.parc]) || null, venda: r2(venda), desconto: r2(desconto), frete: r2(frete), juros: r2(juros), liquido: r2(liquido),
+          taxa_cobrada: r2(cobrada), taxa_padrao: r2(padrao), minimo: r2(minimo), diferenca: r2(dif), categoria, pedido_venda: (l[c.pv] ?? "").trim() || null, arquivo,
+          importado_em: new Date().toISOString(),
+        },
+        criado,
       });
     }
     return out;
-  }, [tab, store, arquivo]);
+  }, [tab, arquivo]);
 
   async function importar() {
     setEnviando(true);
     try {
-      for (let i = 0; i < linhas.length; i += 500) {
-        const { error } = await supabase.from("fin_appmax_pedidos").upsert(linhas.slice(i, i + 500), { onConflict: "appmax_id" });
+      // liga cada linha a um pedido das lojas do Pharol; o que não liga é de outra loja da conta e fica de fora
+      const casados = new Map<string, { store: Loja; order_id: string }>();
+      for (let i = 0; i < linhas.length; i += 800) {
+        setEstado({ tipo: "info", texto: `Ligando aos pedidos das lojas… ${Math.min(i + 800, linhas.length)} de ${linhas.length}` });
+        const lote = linhas.slice(i, i + 800).map((l) => ({ id: l.row.appmax_id, email: l.email, valor: l.row.venda - l.row.desconto + l.row.frete, criado: l.criado }));
+        const { data, error } = await supabase.rpc("fin_appmax_casar", { p_linhas: lote });
+        if (error) throw new Error(error.message);
+        for (const r of (data ?? []) as { id: string; store: Loja; order_id: string }[]) casados.set(r.id, { store: r.store, order_id: r.order_id });
+      }
+      const rows = linhas.filter((l) => casados.has(l.row.appmax_id)).map((l) => ({ ...l.row, ...casados.get(l.row.appmax_id)! }));
+      for (let i = 0; i < rows.length; i += 500) {
+        setEstado({ tipo: "info", texto: `Gravando… ${Math.min(i + 500, rows.length)} de ${rows.length}` });
+        const { error } = await supabase.from("fin_appmax_pedidos").upsert(rows.slice(i, i + 500), { onConflict: "appmax_id" });
         if (error) throw new Error(error.message);
       }
-      const meses = [...new Set(linhas.map((l) => l.dia.slice(0, 7)))].sort();
-      setEstado({ tipo: "ok", texto: `${linhas.length} pedidos importados (${meses.map(nomeMes).join(", ")}). Importar de novo só atualiza.` });
+      const porLoja = LOJAS.map((l) => `${l.nome} ${num(rows.filter((r) => r.store === l.id).length)}`).join(" · ");
+      setEstado({ tipo: "ok", texto: `${num(rows.length)} pedidos importados (${porLoja}). ${num(linhas.length - rows.length)} linhas de 2026 não são das lojas do Pharol (outras lojas da conta) e ficaram de fora. Importar de novo só atualiza.` });
       setTab(null);
       onImportado();
     } catch (e) {
@@ -320,28 +343,106 @@ function Importar({ onImportado }: { onImportado: () => void }) {
     }
   }
 
-  const aprov = linhas.filter((l) => l.status === APROVADO);
   return (
     <Card title="Importar planilha de pedidos da Appmax">
-      <p className="mb-3 mt-1 text-sm text-muted">Na Appmax, exporte os pedidos do mês (.csv) e suba aqui. O Pharol guarda só valores e o número do pedido, sem dados do cliente.</p>
-      <div className="flex flex-wrap items-center gap-2">
-        <label className="sr-only" htmlFor="appmax-loja">Loja</label>
-        <select id="appmax-loja" value={store} onChange={(e) => setStore(e.target.value as Loja)} className="min-h-9 rounded-lg border border-line bg-white px-2 text-sm">
-          {LOJAS.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
-        </select>
-        <input type="file" accept=".csv,.txt,.xlsx" onChange={(e) => abrir(e.target.files?.[0])} className="text-sm" />
-      </div>
+      <p className="mb-3 mt-1 text-sm text-muted">
+        Na Appmax, exporte os pedidos (.csv) e suba aqui, pode ser o período todo. O Pharol pega de 2026 em diante, liga cada pedido à Aphago ou à Abrasso e ignora as outras lojas da conta. Guarda só valores, origem e número do pedido, sem dados do cliente.
+      </p>
+      <input type="file" accept=".csv,.txt,.xlsx" onChange={(e) => abrir(e.target.files?.[0])} className="text-sm" />
       {tab && (
         <div className="mt-3 flex flex-wrap items-center gap-3">
           <button type="button" disabled={!linhas.length || enviando} onClick={importar} className="min-h-10 rounded-xl bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50">
-            {enviando ? "Importando…" : `Importar ${num(linhas.length)} pedidos`}
+            {enviando ? "Importando…" : `Importar ${num(linhas.length)} linhas de 2026`}
           </button>
-          <span className="text-xs text-muted">
-            {num(aprov.length)} aprovados · taxa cobrada {brl(aprov.reduce((a, l) => a + l.taxa_cobrada, 0))} · {num(aprov.filter((l) => l.categoria === "recuperacao").length)} com recuperação
-          </span>
+          <span className="text-xs text-muted">{num(tab.linhas.length)} linhas no arquivo · {num(linhas.filter((l) => l.row.categoria === "recuperacao").length)} vendas recuperadas</span>
         </div>
       )}
-      {estado && <p role={estado.tipo === "erro" ? "alert" : "status"} className={`mb-0 mt-3 text-sm ${estado.tipo === "erro" ? "text-ruim" : "text-bom"}`}>{estado.texto}</p>}
+      {estado && <p role={estado.tipo === "erro" ? "alert" : "status"} className={`mb-0 mt-3 text-sm ${estado.tipo === "erro" ? "text-ruim" : estado.tipo === "ok" ? "text-bom" : "text-muted"}`}>{estado.texto}</p>}
+    </Card>
+  );
+}
+
+type Recuperado = {
+  appmax_id: string; store: Loja; dia: string; tipo: string; origem: string; valor: number; taxa_a_mais: number; pedido: string | null;
+  tentativa_em: string | null; minutos_depois: number | null; primeira_origem: string | null;
+  ultima_origem: string | null; ultima_campanha: string | null; visitas: number | null; classe: string;
+};
+const CLASSES: Record<string, { nome: string; dica: string }> = {
+  appmax: { nome: "Voltou pela mensagem da Appmax", dica: "A última visita antes de pagar não veio de nenhum canal seu (link direto, típico da mensagem no WhatsApp)." },
+  outro_canal: { nome: "Voltou por outro canal", dica: "A Appmax marcou como recuperada, mas a última visita veio de um canal seu (anúncio, Google, Instagram, e-mail…)." },
+  sem_pedido: { nome: "Sem jornada no Pharol", dica: "Pedido sem jornada gravada no Pharol (anterior a julho/26 ou ainda não coletado)." },
+};
+const horas = (m: number | null) => (m == null ? "" : m < 60 ? `${m} min` : m < 1440 ? `${Math.round(m / 60)} h` : `${Math.round(m / 1440)} d`);
+
+/** Vendas que a Appmax cobrou como recuperadas, com a jornada do pedido na Shopify. */
+function Recuperados() {
+  const { mes, lojas } = useFin();
+  const [lista, setLista] = useState<Recuperado[] | null>(null);
+  const [erro, setErro] = useState<string | null>(null);
+  useEffect(() => {
+    let vivo = true;
+    setLista(null);
+    supabase.rpc("fin_appmax_recuperacoes", { p_mes: mesData(mes) }).then(({ data, error }) => {
+      if (!vivo) return;
+      if (error) setErro(error.message);
+      else setLista(((data ?? []) as Recuperado[]).map((r) => ({ ...r, valor: +r.valor, taxa_a_mais: +r.taxa_a_mais })));
+    });
+    return () => { vivo = false; };
+  }, [mes]);
+  const itens = (lista ?? []).filter((r) => lojas.includes(r.store));
+  return (
+    <Card title="Vendas recuperadas: veio mesmo da Appmax?" extra={lista ? `${itens.length} vendas · ${brl(itens.reduce((a, r) => a + r.valor, 0))}` : undefined}>
+      <p className="mb-2 mt-1 text-sm text-muted">
+        Vendas que a própria Appmax marca como recuperadas (origem Pix abandonado ou carrinho abandonado na planilha). O Pharol liga cada uma ao pedido da Shopify e olha por onde o cliente voltou antes de pagar.
+        O custo das mensagens (R$ 1,99 cada) não vem na planilha: compare com o que for lançado em "Cobranças fora da planilha".
+      </p>
+      {erro && <p className="text-sm text-ruim">{erro}</p>}
+      {!lista ? <Loading /> : !itens.length ? <Empty>Nenhuma venda recuperada na planilha deste mês.</Empty> : (
+        <>
+          <div className="mb-3 grid grid-cols-1 gap-2 sm:grid-cols-3">
+            {Object.entries(CLASSES).map(([k, c]) => {
+              const g = itens.filter((r) => r.classe === k);
+              return (
+                <div key={k} title={c.dica} className="rounded-xl border border-line px-3 py-2.5">
+                  <div className="text-[13px] font-semibold">{c.nome}</div>
+                  <div className="text-lg font-extrabold">{num(g.length)} <span className="text-sm font-semibold text-muted">· {brl(g.reduce((a, r) => a + r.valor, 0))} em vendas</span></div>
+                  <div className="text-[11.5px] text-muted">{c.dica}</div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="-mx-2 overflow-x-auto">
+            <table className="w-full min-w-[820px] border-collapse text-sm">
+              <thead>
+                <tr className="text-left text-xs text-muted">
+                  <th className="px-2 py-2 font-semibold">Pedido</th>
+                  <th className="px-2 py-2 font-semibold">Dia</th>
+                  <th className="px-2 py-2 text-right font-semibold">Venda</th>
+                  <th className="px-2 py-2 font-semibold">Recuperação</th>
+                  <th className="px-2 py-2 font-semibold">Tentativa antes</th>
+                  <th className="px-2 py-2 font-semibold">Primeira origem</th>
+                  <th className="px-2 py-2 font-semibold">Última origem</th>
+                  <th className="px-2 py-2 font-semibold">Leitura</th>
+                </tr>
+              </thead>
+              <tbody>
+                {itens.map((r) => (
+                  <tr key={r.appmax_id} className="border-t border-line">
+                    <td className="px-2 py-2"><span className="font-semibold">{r.pedido ?? "—"}</span> <span className="text-xs text-muted">Appmax {r.appmax_id}</span></td>
+                    <td className="px-2 py-2">{ddmm(r.dia)}</td>
+                    <td className="px-2 py-2 text-right">{brl(r.valor)}</td>
+                    <td className="px-2 py-2">{NOME_ORIGEM[r.origem] ?? r.origem}</td>
+                    <td className="px-2 py-2">{r.tentativa_em ? `${horas(r.minutos_depois)} antes` : "—"}</td>
+                    <td className="px-2 py-2">{r.primeira_origem ?? "—"}</td>
+                    <td className="px-2 py-2">{r.ultima_origem ?? "—"}{r.ultima_campanha ? <div className="text-xs text-muted">{r.ultima_campanha}</div> : null}</td>
+                    <td className="px-2 py-2 text-xs">{CLASSES[r.classe]?.nome ?? r.classe}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
     </Card>
   );
 }

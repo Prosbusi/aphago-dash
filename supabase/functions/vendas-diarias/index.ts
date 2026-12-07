@@ -155,7 +155,7 @@ async function gravarPF(store: string, desde: string, ate: string, linhas: PF[],
 //   Fica de fora a AppMarketing (20% da venda recuperada pela Appmax), que a Shopify não mostra.
 const JUROS_MES = 0.0199;
 const jurosParcelas = (p: number) => (p > 1 ? (p * JUROS_MES) / (1 - Math.pow(1 + JUROS_MES, -p)) - 1 : 0);
-type Pag = { store: string; order_id: string; pedido: string | null; dia: string; total: number; metodo: string; parcelas: number | null; gateway: string; taxa: number };
+type Pag = { store: string; order_id: string; pedido: string | null; dia: string; total: number; metodo: string; parcelas: number | null; gateway: string; taxa: number; appmax_id: string | null };
 // deno-lint-ignore no-explicit-any
 function pagamento(store: string, o: any): Pag {
   const attrs = new Map<string, string>(((o.customAttributes ?? []) as { key: string; value: string }[]).map((a) => [a.key, a.value]));
@@ -174,7 +174,7 @@ function pagamento(store: string, o: any): Pag {
       : metodo === "boleto" ? 3.49 + 0.99
       : Math.max(total * (1 + jurosParcelas(parcelas ?? 1)) * 0.0349 + 0.99, 3);
   }
-  return { store, order_id: o.id, pedido: o.name ? o.name.replace(/^#/, "").toUpperCase() : null, dia: diaSP(o.createdAt), total, metodo, parcelas, gateway, taxa: Math.round(taxa * 100) / 100 };
+  return { store, order_id: o.id, pedido: o.name ? o.name.replace(/^#/, "").toUpperCase() : null, dia: diaSP(o.createdAt), total, metodo, parcelas, gateway, taxa: Math.round(taxa * 100) / 100, appmax_id: attrs.get("appmax_order_id") ?? null };
 }
 type SemCusto = { store: string; order_id: string; line_id: string; pedido: string | null; dia: string; product_id: string | null; titulo: string; variante: string | null; sku: string | null; vendor: string; qtd: number; receita: number };
 // deno-lint-ignore no-explicit-any
