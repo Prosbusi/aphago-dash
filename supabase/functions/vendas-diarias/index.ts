@@ -151,7 +151,8 @@ async function gravarPF(store: string, desde: string, ate: string, linhas: PF[],
 // Taxas da Appmax (conferidas na planilha de pedidos de maio/26):
 //   cartão: 3,49% sobre o valor cobrado do cliente (total + juros do parcelamento) + R$ 0,99 por venda aprovada;
 //           os juros (1,99% ao mês, tabela Price) são pagos pelo cliente, então a taxa por parcela fica 3,49% × (1 + juros);
-//   Pix: 0,98% (sem o R$ 0,99); boleto: R$ 3,49 + R$ 0,99.
+//   Pix: 0,98% (sem o R$ 0,99); boleto: R$ 3,49 + R$ 0,99. Mínimos: Pix R$ 1,00 e cartão R$ 3,00 por venda.
+//   Fica de fora a AppMarketing (20% da venda recuperada pela Appmax), que a Shopify não mostra.
 const JUROS_MES = 0.0199;
 const jurosParcelas = (p: number) => (p > 1 ? (p * JUROS_MES) / (1 - Math.pow(1 + JUROS_MES, -p)) - 1 : 0);
 type Pag = { store: string; order_id: string; pedido: string | null; dia: string; total: number; metodo: string; parcelas: number | null; gateway: string; taxa: number };
@@ -169,9 +170,9 @@ function pagamento(store: string, o: any): Pag {
   const total = money(o.totalPriceSet);
   let taxa = 0;
   if (total > 0) {
-    taxa = metodo === "pix" ? total * 0.0098
+    taxa = metodo === "pix" ? Math.max(total * 0.0098, 1)
       : metodo === "boleto" ? 3.49 + 0.99
-      : total * (1 + jurosParcelas(parcelas ?? 1)) * 0.0349 + 0.99;
+      : Math.max(total * (1 + jurosParcelas(parcelas ?? 1)) * 0.0349 + 0.99, 3);
   }
   return { store, order_id: o.id, pedido: o.name ? o.name.replace(/^#/, "").toUpperCase() : null, dia: diaSP(o.createdAt), total, metodo, parcelas, gateway, taxa: Math.round(taxa * 100) / 100 };
 }
