@@ -283,7 +283,7 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
   for (const p of pedidos.slice(0, 60)) {
     const l = o.lineItems.nodes.find((x) => x.id === p.line_id);
     if (!l) return erro("Item não encontrado no pedido.");
-    if ((categoria(l) === "quadro") !== quadro) {
+    if (b.categoria && (categoria(l) === "quadro") !== quadro) {
       return erro(quadro ? `"${l.title}" não é um quadro.` : `"${l.title}" é um quadro: escolha "Quadro personalizado" no começo.`);
     }
     const qtd = l.currentQuantity ?? l.quantity;
