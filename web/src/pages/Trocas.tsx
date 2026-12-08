@@ -329,6 +329,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
     setOcupado(false);
   }
 
+  const ehQuadro = t.motivo === "Quadro com avaria ou defeito";
   const valorItens = t.itens.reduce((s, i) => s + i.valor_unit * i.quantidade, 0);
 
   return (
@@ -503,7 +504,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
                 <div className="mt-2 rounded-xl border border-line bg-ground p-4 text-sm">
                   <p className="m-0 font-bold">Por enquanto {solucao === "troca" ? "a troca" : "o reenvio"} é feito à mão:</p>
                   <ol className="m-0 mt-1.5 pl-5 text-body">
-                    <li>Pedir o reembolso da peça na INK.</li>
+                    <li>{ehQuadro ? "Acionar a Go Quadros com as fotos da avaria para produzir um igual." : "Pedir o reembolso da peça na INK."}</li>
                     <li>Criar o pedido novo na Shopify{solucao === "troca" && itens.some((i) => i.nova_variante) ? " com o tamanho/modelo indicado nos itens acima" : " com a mesma personalização"}.</li>
                   </ol>
                   <div className="mt-3 flex flex-wrap items-end gap-3">

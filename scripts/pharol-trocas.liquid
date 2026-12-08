@@ -1,5 +1,5 @@
 <div class="ptr-fundo">
-<div class="ptr" id="ptr-{{ section.id }}" style="--ptr-cor: {{ section.settings.cor }};">
+<div class="ptr" id="ptr-{{ section.id }}" style="--ptr-cor: {{ section.settings.cor }};" data-tem-quadros="{{ section.settings.tem_quadros }}">
   <div data-abas-box>
     <h1 class="ptr-titulo">{{ section.settings.titulo }}</h1>
     <p class="ptr-intro" data-intro></p>
@@ -12,11 +12,40 @@
   <div class="ptr-msg" data-msg role="alert" hidden></div>
 
   <section data-tela="pedir">
-    <form data-form="buscar" class="ptr-etapa">
+    <div data-tipo class="ptr-etapa" hidden>
+      <h2 class="ptr-h2" tabindex="-1">Sobre qual produto é a solicitação?</h2>
+      <div class="ptr-lista" role="radiogroup">
+        <button type="button" class="ptr-opcao" data-escolha="roupa">
+          <span class="ptr-icone" aria-hidden="true">👕</span>
+          <span class="ptr-opcao-texto"><b>Roupas e outros produtos</b><small>Camisetas, moletons, canecas e demais peças.</small></span>
+          <span class="ptr-marca" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="ptr-opcao" data-escolha="quadro">
+          <span class="ptr-icone" aria-hidden="true">🖼️</span>
+          <span class="ptr-opcao-texto"><b>Quadro personalizado</b><small>Só para quadros que chegaram com avaria ou defeito.</small></span>
+          <span class="ptr-marca" aria-hidden="true"></span>
+        </button>
+      </div>
+    </div>
+
+    <div data-aviso class="ptr-etapa" hidden>
+      <h2 class="ptr-h2" tabindex="-1" data-aviso-titulo>Antes de começar</h2>
+      <div class="ptr-aviso" data-aviso-roupa hidden>{{ section.settings.aviso_roupas }}</div>
+      <div class="ptr-aviso" data-aviso-quadro hidden>{{ section.settings.aviso_quadros }}</div>
+      <div class="ptr-acoes">
+        <button class="ptr-btn ptr-sec" type="button" data-aviso-voltar>Voltar</button>
+        <button class="ptr-btn" type="button" data-aviso-ok>Entendi</button>
+      </div>
+    </div>
+
+    <form data-form="buscar" class="ptr-etapa" hidden>
       <h2 class="ptr-h2">Encontre seu pedido</h2>
       <label>Número do pedido<input name="pedido" required autocomplete="off" placeholder="Ex.: 26127514"></label>
       <label>E-mail usado na compra<input name="email" type="email" required autocomplete="email"></label>
-      <div class="ptr-acoes"><button class="ptr-btn" type="submit">Continuar</button></div>
+      <div class="ptr-acoes">
+        <button class="ptr-btn ptr-sec" type="button" data-buscar-voltar>Voltar</button>
+        <button class="ptr-btn" type="submit">Continuar</button>
+      </div>
     </form>
 
     <div data-fluxo hidden>
@@ -119,6 +148,11 @@
   .ptr-hist li { border-left: 3px solid var(--ptr-cor); padding: 2px 0 2px 12px; }
   .ptr-hist small { color: #8A817C; display: block; }
   .ptr-resposta { background: #F8F5F3; border-radius: 12px; padding: 12px 14px; white-space: pre-wrap; }
+  .ptr-aviso { background: #F8F5F3; border-radius: 14px; padding: 18px 20px; font-size: 15px; line-height: 1.55; }
+  .ptr-aviso p { margin: 0 0 10px !important; }
+  .ptr-aviso p:last-child { margin-bottom: 0 !important; }
+  .ptr-aviso a { color: var(--ptr-cor); }
+  button.ptr-opcao { width: 100%; font: inherit; color: inherit; text-align: left; }
   .ptr-resultado { margin-top: 20px; padding-top: 20px; border-top: 1px solid #EFE9E5; }
 </style>
 
@@ -134,7 +168,9 @@
       reenvio: { icone: '📦', texto: 'A gente produz e envia a peça de novo, sem custo.' },
       reembolso: { icone: '💸', texto: 'Devolução do valor pago pelos itens.' }
     };
-    var cfg = null, st = null;
+    var MOTIVO_QUADRO = { nome: 'Quadro com avaria ou defeito', foto: true, solucoes: ['reenvio'] };
+    var temQuadros = raiz.getAttribute('data-tem-quadros') === 'true';
+    var cfg = null, st = null, tipo = temQuadros ? null : 'roupa';
 
     function el(tag, attrs, filhos) {
       var e = document.createElement(tag);
@@ -190,8 +226,38 @@
       if (!c.ativo) aviso('As solicitações de troca estão pausadas no momento. Fale com a gente pelo atendimento.', true);
     }).catch(function (e) { aviso(e.message); });
 
-    // ---- etapa 0: buscar pedido
+    // ---- início: tipo de produto -> aviso da política -> buscar pedido
     var fBuscar = $('[data-form="buscar"]');
+    function tela(qual, semFoco) {
+      $('[data-tipo]').hidden = qual !== 'tipo';
+      $('[data-aviso]').hidden = qual !== 'aviso';
+      fBuscar.hidden = qual !== 'buscar';
+      if (qual === 'aviso') {
+        $('[data-aviso-roupa]').hidden = tipo !== 'roupa';
+        $('[data-aviso-quadro]').hidden = tipo !== 'quadro';
+        $('[data-aviso-voltar]').hidden = !temQuadros;
+      }
+      var alvo = { tipo: '[data-tipo] h2', aviso: '[data-aviso-titulo]' }[qual];
+      if (alvo && !semFoco) { topo(); $(alvo).focus({ preventScroll: true }); }
+    }
+    raiz.querySelectorAll('[data-escolha]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        tipo = b.getAttribute('data-escolha');
+        raiz.querySelectorAll('[data-escolha]').forEach(function (x) {
+          var on = x === b;
+          x.classList.toggle('is-on', on);
+          x.setAttribute('aria-checked', on);
+          x.querySelector('.ptr-marca').textContent = on ? '✓' : '';
+        });
+        aviso('');
+        tela('aviso');
+      });
+    });
+    $('[data-aviso-voltar]').addEventListener('click', function () { tela('tipo'); });
+    $('[data-aviso-ok]').addEventListener('click', function () { tela('buscar'); fBuscar.pedido.focus(); });
+    $('[data-buscar-voltar]').addEventListener('click', function () { aviso(''); tela('aviso'); });
+    tela(temQuadros ? 'tipo' : 'aviso', true);
+
     var qs = new URLSearchParams(location.search);
     if (qs.get('pedido')) fBuscar.pedido.value = qs.get('pedido');
     if (qs.get('email')) fBuscar.email.value = qs.get('email');
@@ -202,11 +268,21 @@
       esperando(btn, true, 'Buscando…');
       var cred = { pedido: fBuscar.pedido.value.trim(), email: fBuscar.email.value.trim() };
       api({ acao: 'buscar', pedido: cred.pedido, email: cred.email }).then(function (p) {
+        var todos = p.itens.length;
+        p.itens = p.itens.filter(function (i) { return (i.categoria || 'roupa') === tipo; });
+        if (!p.itens.length) {
+          return aviso(todos
+            ? (tipo === 'quadro'
+              ? 'Este pedido não tem quadros. Se a solicitação é sobre outra peça, volte ao início e escolha "Roupas e outros produtos".'
+              : 'Este pedido só tem quadros. Volte ao início e escolha "Quadro personalizado".')
+            : 'Não há itens deste pedido disponíveis para solicitação.', true);
+        }
         if (!p.dentro_do_prazo) return aviso('O prazo de ' + p.prazo_dias + ' dias para pedir troca deste pedido terminou em ' + data(p.prazo_ate) + '. Fale com a gente pelo atendimento.');
         if (!p.itens.some(function (i) { return i.disponivel > 0; })) return aviso('Os itens deste pedido já têm solicitação aberta. Acompanhe pelo protocolo na aba "Acompanhar solicitação".', true);
-        st = { pedido: p, cred: cred, sel: {}, motivo: null, solucao: null, trocas: {}, descricao: '', telefone: '', fotos: [], vale: null, i: 0 };
+        var q = tipo === 'quadro';
+        st = { tipo: tipo, pedido: p, cred: cred, sel: {}, motivo: q ? MOTIVO_QUADRO.nome : null, solucao: q ? 'reenvio' : null, trocas: {}, descricao: '', telefone: '', fotos: [], vale: null, i: 0 };
         p.itens.forEach(function (it, k) { if (p.itens.length === 1 && it.disponivel > 0) st.sel[k] = 1; });
-        fBuscar.hidden = true;
+        tela('nenhuma');
         $('[data-abas-box]').hidden = true;
         $('[data-fluxo]').hidden = false;
         mostrar();
@@ -215,6 +291,7 @@
 
     // ---- fluxo em etapas
     function etapas() {
+      if (st.tipo === 'quadro') return ['itens', 'detalhes', 'revisao'];
       var l = ['itens', 'motivo', 'solucao', 'detalhes'];
       // a etapa do vale conta desde o início enquanto o reembolso ainda é possível, para o total não crescer no meio do caminho
       var m = motivoAtual();
@@ -224,7 +301,7 @@
       return l;
     }
     function selecionados() { return Object.keys(st.sel).map(Number).sort(function (a, b) { return a - b; }); }
-    function motivoAtual() { return cfg && cfg.motivos.find(function (m) { return m.nome === st.motivo; }); }
+    function motivoAtual() { if (st && st.tipo === 'quadro') return MOTIVO_QUADRO; return cfg && cfg.motivos.find(function (m) { return m.nome === st.motivo; }); }
     function valorItens() { return selecionados().reduce(function (s, k) { return s + (st.pedido.itens[k].valor_unit || 0) * st.sel[k]; }, 0); }
     function solucaoFinal() { return st.solucao === 'reembolso' && st.vale === true ? 'vale' : st.solucao; }
 
@@ -264,8 +341,9 @@
       var p = st.pedido;
 
       if (passo === 'itens') {
-        h.textContent = (p.cliente ? 'Oi, ' + p.cliente + '! ' : '') + 'Quais produtos?';
-        box.appendChild(el('p', { classe: 'ptr-sub', texto: 'Pedido ' + p.pedido + ' · selecione os produtos que deseja trocar ou devolver.' }));
+        var ehQuadro = st.tipo === 'quadro';
+        h.textContent = (p.cliente ? 'Oi, ' + p.cliente + '! ' : '') + (ehQuadro ? 'Qual quadro chegou com problema?' : 'Quais produtos?');
+        box.appendChild(el('p', { classe: 'ptr-sub', texto: 'Pedido ' + p.pedido + ' · ' + (ehQuadro ? 'selecione o quadro com avaria ou defeito.' : 'selecione os produtos que deseja trocar ou devolver.') }));
         var l = el('div', { classe: 'ptr-lista' });
         p.itens.forEach(function (it, k) {
           var on = st.sel[k] != null, livre = it.disponivel > 0;
@@ -336,7 +414,7 @@
       if (passo === 'detalhes') {
         h.textContent = 'Conte o que aconteceu';
         var m = motivoAtual();
-        var ta = el('textarea', { rows: '4', maxlength: '3000', placeholder: 'Descreva com detalhes para a gente resolver mais rápido.', oninput: function (e) { st.descricao = e.target.value; atualizaBotao(); } });
+        var ta = el('textarea', { rows: '4', maxlength: '3000', placeholder: st.tipo === 'quadro' ? 'Conte o que aconteceu: moldura quebrada, tela amassada, defeito na impressão…' : 'Descreva com detalhes para a gente resolver mais rápido.', oninput: function (e) { st.descricao = e.target.value; atualizaBotao(); } });
         ta.value = st.descricao;
         box.appendChild(el('label', {}, ['Descrição', ta]));
         var fotos = el('div', { classe: 'ptr-fotos' });
@@ -355,7 +433,7 @@
         }
         box.appendChild(el('div', { classe: 'ptr-etapa' }, [
           el('b', { texto: m && m.foto ? 'Fotos (obrigatório para este motivo)' : 'Fotos (opcional)' }),
-          el('p', { classe: 'ptr-sub', texto: 'Até 5 fotos. Mostre a peça inteira e o detalhe do problema.' }),
+          el('p', { classe: 'ptr-sub', texto: st.tipo === 'quadro' ? 'Até 5 fotos: o quadro inteiro, o detalhe do problema e, se puder, a embalagem.' : 'Até 5 fotos. Mostre a peça inteira e o detalhe do problema.' }),
           fotos
         ]));
         var tel = el('input', { inputmode: 'tel', autocomplete: 'tel', placeholder: '(11) 99999-9999', oninput: function (e) { st.telefone = e.target.value; } });
@@ -395,7 +473,7 @@
           ['Pedido', p.pedido],
           ['Produtos', itensTxt.join('\n')],
           ['Motivo', st.motivo],
-          ['Solução', sf === 'vale' ? 'Vale-compras de ' + real(valorItens() + Number(cfg.vale_bonus || 0)) : (cfg.solucoes[sf] || sf)],
+          ['Solução', st.tipo === 'quadro' ? 'Enviamos um quadro igual, sem custo' : sf === 'vale' ? 'Vale-compras de ' + real(valorItens() + Number(cfg.vale_bonus || 0)) : (cfg.solucoes[sf] || sf)],
           ['Descrição', st.descricao.trim()],
           ['Fotos', st.fotos.length ? st.fotos.length + (st.fotos.length === 1 ? ' foto' : ' fotos') : 'nenhuma']
         ];
@@ -416,7 +494,7 @@
       if (st.i === 0) {
         $('[data-fluxo]').hidden = true;
         $('[data-abas-box]').hidden = false;
-        fBuscar.hidden = false;
+        tela('buscar');
         return;
       }
       st.i--;
@@ -459,7 +537,7 @@
       Promise.all(st.fotos.map(reduzir)).then(function (fotos) {
         var form = new FormData();
         form.append('dados', JSON.stringify(Object.assign({}, base, st.cred, {
-          acao: 'enviar', motivo: st.motivo, solucao: solucaoFinal(), descricao: st.descricao, telefone: st.telefone, itens: itens
+          acao: 'enviar', categoria: st.tipo, motivo: st.motivo, solucao: solucaoFinal(), descricao: st.descricao, telefone: st.telefone, itens: itens
         })));
         fotos.forEach(function (f, n) { form.append('fotos', f, 'foto-' + (n + 1) + '.jpg'); });
         return api(null, form);
@@ -481,8 +559,8 @@
     $('[data-nova]').addEventListener('click', function () {
       $('[data-sucesso]').hidden = true;
       $('[data-abas-box]').hidden = false;
-      fBuscar.hidden = false;
       fBuscar.pedido.value = '';
+      tela(temQuadros ? 'tipo' : 'aviso');
       st = null;
     });
 
@@ -522,9 +600,41 @@
 {
   "name": "Trocas (Pharol)",
   "settings": [
-    { "type": "text", "id": "titulo", "label": "Título", "default": "Trocas e devoluções" },
-    { "type": "color", "id": "cor", "label": "Cor de destaque", "default": "#7C5CE0" }
+    {
+      "type": "text",
+      "id": "titulo",
+      "label": "Título",
+      "default": "Trocas e devoluções"
+    },
+    {
+      "type": "color",
+      "id": "cor",
+      "label": "Cor de destaque",
+      "default": "#7C5CE0"
+    },
+    {
+      "type": "checkbox",
+      "id": "tem_quadros",
+      "label": "Perguntar se é quadro ou roupa no começo",
+      "default": true
+    },
+    {
+      "type": "richtext",
+      "id": "aviso_roupas",
+      "label": "Aviso para roupas e outros produtos",
+      "default": "<p><strong>🔂 SOBRE TROCAS</strong></p><p>A primeira troca é gratuita, mesmo sendo um produto personalizado 🤍</p><p>Escolha com atenção o tipo de troca:</p><p><strong>1 - Troca sem alterar a estampa</strong></p><p>Faremos a troca internamente, de acordo com as informações que você preencher no formulário.</p><p><strong>2 - Troca com alteração de estampa</strong></p><p>Você receberá um vale-troca por e-mail para realizar uma nova personalização diretamente no nosso site.</p><p>Obs.: o vale-troca não é cumulativo com outros cupons de desconto.</p><p>🗓️ O prazo para solicitar a troca é de até 30 dias após o recebimento do produto.</p><p><strong>↩️ SOBRE DEVOLUÇÕES</strong></p><p>✨ Ao personalizar, seu produto é feito especialmente para você, de forma única e exclusiva. Por isso, pedimos que revise sua personalização com atenção antes de finalizar a compra. Como se trata de um item sob medida, não conseguimos reaproveitá-lo após a produção.</p><p>Os reembolsos são possíveis apenas nas situações abaixo. Agradecemos sua compreensão 🤍</p><p>✔️ Pedido que ainda não entrou em produção</p><p>✔️ Defeito de fabricação (mediante envio de fotos e aprovação na devolução)</p><p>✔️ Entrega realizada após o prazo informado no momento da compra</p><p>🗓️ O prazo para solicitar devolução e reembolso é de até 7 dias após o recebimento do produto.</p><p>💳 Caso a devolução seja aprovada, o reembolso será realizado em até 10 dias úteis após o recebimento do(s) produto(s) devolvido(s).</p><p><strong>💡 Dicas importantes</strong></p><p>📦 Você encontra o número do pedido no e-mail de confirmação da compra.</p><p>📚 Consulte todas as informações sobre <a href=\"/pages/sobre-trocas\">Trocas</a>, <a href=\"/policies/refund-policy\">Devoluções e Reembolsos</a> em nossa central de ajuda.</p>"
+    },
+    {
+      "type": "richtext",
+      "id": "aviso_quadros",
+      "label": "Aviso para quadros",
+      "default": "<p><strong>🖼️ SOBRE QUADROS PERSONALIZADOS</strong></p><p>Seu quadro é feito a partir da sua foto, especialmente para você 🤍</p><p>Antes da produção, você recebe uma prévia para aprovar, e a produção só começa depois da sua aprovação. Por isso, depois de aprovado, o quadro personalizado <strong>não tem troca nem devolução</strong>.</p><p><strong>📦 CHEGOU DANIFICADO OU COM DEFEITO?</strong></p><p>Aí é com a gente! Produzimos e enviamos um quadro exatamente igual, sem nenhum custo para você.</p><p>✔️ Avaria no transporte, como moldura quebrada ou tela amassada</p><p>✔️ Defeito de fabricação</p><p>📸 No formulário, envie fotos do quadro inteiro, do detalhe do problema e, se puder, da embalagem.</p><p>🗓️ O prazo para avisar é de até 30 dias após o recebimento do produto.</p><p><strong>💡 Dica importante</strong></p><p>📦 Você encontra o número do pedido no e-mail de confirmação da compra.</p>"
+    }
   ],
-  "presets": [{ "name": "Trocas (Pharol)" }]
+  "presets": [
+    {
+      "name": "Trocas (Pharol)"
+    }
+  ]
 }
 {% endschema %}

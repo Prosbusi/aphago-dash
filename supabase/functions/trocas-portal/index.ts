@@ -3,7 +3,7 @@
 // Ações (POST):
 //   { acao: "config", shop, host }                              -> motivos, prazo, texto da página
 //   { acao: "buscar", shop, host, pedido, email }               -> itens do pedido que podem entrar numa solicitação
-//   multipart: dados = JSON { acao: "enviar", shop, host, pedido, email, telefone, motivo, descricao, solucao,
+//   multipart: dados = JSON { acao: "enviar", shop, host, pedido, email, telefone, motivo, descricao, solucao, categoria?,
 //              itens: [{ line_id, quantidade, nova_variante_id? }] } + fotos (até 5 imagens)  -> protocolo
 //   { acao: "consultar", shop, host, protocolo, email }         -> status e respostas do time
 // O pedido é lido direto da Shopify (o Pharol só sincroniza de hora em hora) e o e-mail precisa bater com o do pedido.
@@ -22,6 +22,8 @@ const NOME_STATUS: Record<string, string> = {
   nova: "Recebida", analise: "Em análise", aprovada: "Aprovada", recusada: "Não aprovada", concluida: "Concluída",
 };
 const MAX_FOTOS = 5;
+// Quadro personalizado não tem troca nem devolução depois de aprovado: só avaria/defeito, com reenvio de um igual.
+const MOTIVO_QUADRO = "Quadro com avaria ou defeito";
 const MAX_FOTO_BYTES = 6 * 1024 * 1024;
 
 const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
@@ -115,7 +117,7 @@ const Q_PEDIDO = `query ($q: String!) {
           image { url(transform: { maxWidth: 320 }) }
           customAttributes { key value }
           discountedUnitPriceAfterAllDiscountsSet { shopMoney { amount } }
-          product { id }
+          product { id productType }
           variant { id title product { variants(first: 100) { nodes { id title availableForSale } } } }
         }
       }
@@ -128,7 +130,7 @@ type LinhaShopify = {
   id: string; title: string; variantTitle: string | null; quantity: number; currentQuantity: number;
   image: { url: string } | null; customAttributes: Attr[];
   discountedUnitPriceAfterAllDiscountsSet: { shopMoney: { amount: string } } | null;
-  product: { id: string } | null;
+  product: { id: string; productType: string | null } | null;
   variant: { id: string; title: string; product: { variants: { nodes: { id: string; title: string; availableForSale: boolean }[] } } } | null;
 };
 type PedidoShopify = {
@@ -153,6 +155,12 @@ async function acharPedido(store: string, numero: string, email: string): Promis
 
 /** Personalização que o cliente vê: atributos que não começam com "_" (os ocultos ficam só no pedido de troca). */
 const visiveis = (a: Attr[]) => a.filter((x) => x.key && !x.key.startsWith("_") && x.value).map((x) => ({ key: x.key, value: x.value }));
+
+/** "quadro" pelo tipo de produto da Shopify (ou, sem tipo, pelo título/variante); o resto é roupa e outros. */
+const categoria = (l: LinhaShopify) =>
+  /quadro/i.test(l.product?.productType ?? "") ||
+    (!l.product?.productType && (/quadro/i.test(l.title) || /moldura|canvas|filete/i.test(l.variantTitle ?? "")))
+    ? "quadro" : "roupa";
 
 const dataEntrega = (o: PedidoShopify) =>
   o.fulfillments.map((f) => f.deliveredAt).filter(Boolean).sort().pop() ?? null;
@@ -223,7 +231,7 @@ async function acaoBuscar(store: string, b: Record<string, unknown>) {
       const qtd = l.currentQuantity ?? l.quantity;
       const livre = Math.max(0, qtd - (usados.get(l.id) ?? 0));
       return {
-        line_id: l.id, titulo: l.title, variante: l.variantTitle, quantidade: qtd, disponivel: livre,
+        line_id: l.id, titulo: l.title, variante: l.variantTitle, quantidade: qtd, disponivel: livre, categoria: categoria(l),
         valor_unit: Number(l.discountedUnitPriceAfterAllDiscountsSet?.shopMoney.amount ?? 0),
         imagem: l.image?.url ?? null, personalizacao: visiveis(l.customAttributes ?? []),
         variante_id: l.variant?.id ?? null,
@@ -246,11 +254,14 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
   if (o.cancelledAt) return erro("Este pedido foi cancelado.");
   if (!prazo(o, c.prazo_dias).dentro) return erro(`O prazo de ${c.prazo_dias} dias para pedir troca deste pedido já passou. Fale com a gente pelo atendimento.`);
 
-  const motivo = c.motivos.find((m) => m.nome === txt(b.motivo, 200));
+  const quadro = b.categoria === "quadro";
+  const motivo = quadro
+    ? { nome: MOTIVO_QUADRO, foto: true, solucoes: ["reenvio"] }
+    : c.motivos.find((m) => m.nome === txt(b.motivo, 200));
   if (!motivo) return erro("Escolha o motivo.");
-  const solucao = txt(b.solucao, 20);
+  const solucao = quadro ? "reenvio" : txt(b.solucao, 20);
   // vale-compras é a oferta no lugar do reembolso: vale onde o motivo permite reembolso
-  const permitida = solucao === "vale" ? c.vale_ativo && (!motivo.solucoes?.length || motivo.solucoes.includes("reembolso"))
+  const permitida = quadro ? true : solucao === "vale" ? c.vale_ativo && (!motivo.solucoes?.length || motivo.solucoes.includes("reembolso"))
     : !motivo.solucoes?.length || motivo.solucoes.includes(solucao);
   if (!SOLUCOES.includes(solucao as typeof SOLUCOES[number]) || !permitida) {
     return erro("Escolha como prefere resolver.");
@@ -272,6 +283,9 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
   for (const p of pedidos.slice(0, 60)) {
     const l = o.lineItems.nodes.find((x) => x.id === p.line_id);
     if (!l) return erro("Item não encontrado no pedido.");
+    if (b.categoria && (categoria(l) === "quadro") !== quadro) {
+      return erro(quadro ? `"${l.title}" não é um quadro.` : `"${l.title}" é um quadro: escolha "Quadro personalizado" no começo.`);
+    }
     const qtd = l.currentQuantity ?? l.quantity;
     const livre = qtd - (usados.get(l.id) ?? 0);
     const quer = Math.max(1, Math.trunc(Number(p.quantidade) || 1));
