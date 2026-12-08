@@ -1,0 +1,7 @@
+{
+  "layout": "pharol-trocas",
+  "sections": {
+    "main": { "type": "pharol-trocas", "settings": { "cor": "#7C5CE0" } }
+  },
+  "order": ["main"]
+}
