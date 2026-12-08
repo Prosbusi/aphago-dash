@@ -16,8 +16,8 @@ const STORES: Record<string, { prefix: string; shop: string }> = {
   aphago: { prefix: "", shop: "usematerne.myshopify.com" },
   abrasso: { prefix: "ABRASSO_", shop: "abrasso.myshopify.com" },
 };
-const SOLUCOES = ["troca", "reenvio", "reembolso"] as const;
-const NOME_SOLUCAO: Record<string, string> = { troca: "Troca de tamanho/modelo", reenvio: "Reenvio da peça", reembolso: "Reembolso" };
+const SOLUCOES = ["troca", "reenvio", "reembolso", "vale"] as const;
+const NOME_SOLUCAO: Record<string, string> = { troca: "Troca de tamanho/modelo", reenvio: "Reenvio da peça", reembolso: "Reembolso", vale: "Vale-compras" };
 const NOME_STATUS: Record<string, string> = {
   nova: "Recebida", analise: "Em análise", aprovada: "Aprovada", recusada: "Não aprovada", concluida: "Concluída",
 };
@@ -158,8 +158,8 @@ const dataEntrega = (o: PedidoShopify) =>
   o.fulfillments.map((f) => f.deliveredAt).filter(Boolean).sort().pop() ?? null;
 
 async function configDe(store: string) {
-  const { data } = await sb.from("trocas_config").select("ativo,prazo_dias,motivos,texto_intro,discord_canal").eq("store", store).single();
-  return data as { ativo: boolean; prazo_dias: number; motivos: { nome: string; foto: boolean; solucoes: string[] }[]; texto_intro: string; discord_canal: string | null } | null;
+  const { data } = await sb.from("trocas_config").select("ativo,prazo_dias,motivos,texto_intro,discord_canal,vale_ativo,vale_bonus").eq("store", store).single();
+  return data as { ativo: boolean; prazo_dias: number; motivos: { nome: string; foto: boolean; solucoes: string[] }[]; texto_intro: string; discord_canal: string | null; vale_ativo: boolean; vale_bonus: number } | null;
 }
 
 function prazo(o: PedidoShopify, dias: number) {
@@ -199,7 +199,10 @@ async function avisarDiscord(canal: string, texto: string) {
 async function acaoConfig(store: string, nome: string) {
   const c = await configDe(store);
   if (!c) return erro("Trocas indisponíveis nesta loja.", 404);
-  return json({ loja: nome, ativo: c.ativo, prazo_dias: c.prazo_dias, texto_intro: c.texto_intro, motivos: c.motivos, solucoes: NOME_SOLUCAO });
+  return json({
+    loja: nome, ativo: c.ativo, prazo_dias: c.prazo_dias, texto_intro: c.texto_intro, motivos: c.motivos, solucoes: NOME_SOLUCAO,
+    vale_ativo: c.vale_ativo, vale_bonus: Number(c.vale_bonus),
+  });
 }
 
 async function acaoBuscar(store: string, b: Record<string, unknown>) {
@@ -221,13 +224,14 @@ async function acaoBuscar(store: string, b: Record<string, unknown>) {
       const livre = Math.max(0, qtd - (usados.get(l.id) ?? 0));
       return {
         line_id: l.id, titulo: l.title, variante: l.variantTitle, quantidade: qtd, disponivel: livre,
+        valor_unit: Number(l.discountedUnitPriceAfterAllDiscountsSet?.shopMoney.amount ?? 0),
         imagem: l.image?.url ?? null, personalizacao: visiveis(l.customAttributes ?? []),
         variante_id: l.variant?.id ?? null,
         variantes: (l.variant?.product.variants.nodes ?? []).map((v) => ({ id: v.id, titulo: v.title, disponivel: v.availableForSale })),
       };
     });
   return json({
-    pedido: o.name, data: o.createdAt, entregue_em: dataEntrega(o), prazo_ate: p.limite, dentro_do_prazo: p.dentro,
+    pedido: o.name, cliente: o.customer?.firstName ?? o.shippingAddress?.firstName ?? null, data: o.createdAt, entregue_em: dataEntrega(o), prazo_ate: p.limite, dentro_do_prazo: p.dentro,
     prazo_dias: c.prazo_dias, itens,
     solicitacoes: sols.map((s) => ({ protocolo: s.protocolo, status: NOME_STATUS[s.status] ?? s.status, criado_em: s.criado_em })),
   });
@@ -245,7 +249,10 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
   const motivo = c.motivos.find((m) => m.nome === txt(b.motivo, 200));
   if (!motivo) return erro("Escolha o motivo.");
   const solucao = txt(b.solucao, 20);
-  if (!SOLUCOES.includes(solucao as typeof SOLUCOES[number]) || (motivo.solucoes?.length && !motivo.solucoes.includes(solucao))) {
+  // vale-compras é a oferta no lugar do reembolso: vale onde o motivo permite reembolso
+  const permitida = solucao === "vale" ? c.vale_ativo && (!motivo.solucoes?.length || motivo.solucoes.includes("reembolso"))
+    : !motivo.solucoes?.length || motivo.solucoes.includes(solucao);
+  if (!SOLUCOES.includes(solucao as typeof SOLUCOES[number]) || !permitida) {
     return erro("Escolha como prefere resolver.");
   }
   const descricao = txt(b.descricao, 3000);
@@ -284,6 +291,11 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
     });
   }
 
+  const valeOferecido = c.vale_ativo && (solucao === "reembolso" || solucao === "vale");
+  const valeValor = solucao === "vale"
+    ? Math.round((itens.reduce((s, i) => s + i.valor_unit * i.quantidade, 0) + Number(c.vale_bonus)) * 100) / 100
+    : null;
+
   const nome = [o.customer?.firstName, o.customer?.lastName].filter(Boolean).join(" ") ||
     [o.shippingAddress?.firstName, o.shippingAddress?.lastName].filter(Boolean).join(" ") || null;
   const { data: criada, error } = await sb.rpc("troca_criar", {
@@ -291,6 +303,7 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
       store, order_id: o.id, order_number: o.name.replace(/^#/, ""), pedido_em: o.createdAt, entregue_em: dataEntrega(o),
       cliente_nome: nome, email, telefone: txt(b.telefone, 30) || o.phone || o.shippingAddress?.phone || null,
       motivo: motivo.nome, descricao, solucao_pedida: solucao, itens, endereco: o.shippingAddress,
+      vale_oferecido: valeOferecido, vale_valor: valeValor,
     },
   });
   if (error) throw new Error(error.message);
@@ -309,7 +322,7 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
   if (c.discord_canal) {
     const lista = itens.map((i) => `• ${i.quantidade}× ${i.titulo}${i.variante ? ` (${i.variante})` : ""}${i.nova_variante ? ` → ${i.nova_variante}` : ""}`).join("\n");
     await avisarDiscord(c.discord_canal,
-      `🔁 **Nova solicitação ${protocolo}** · ${nomeLoja}\nPedido ${o.name} · ${nome ?? email}\n**${motivo.nome}** · quer: ${NOME_SOLUCAO[solucao]}\n${lista}\n${SITE_PHAROL}/${store}/trocas?id=${id}`);
+      `🔁 **Nova solicitação ${protocolo}** · ${nomeLoja}\nPedido ${o.name} · ${nome ?? email}\n**${motivo.nome}** · quer: ${NOME_SOLUCAO[solucao]}${valeValor ? ` (R$ ${valeValor.toFixed(2).replace(".", ",")})` : ""}\n${lista}\n${SITE_PHAROL}/${store}/trocas?id=${id}`);
   }
   return json({ protocolo });
 }
@@ -318,7 +331,7 @@ async function acaoConsultar(store: string, b: Record<string, unknown>) {
   const prot = txt(b.protocolo, 20).toUpperCase().replace(/\s/g, "");
   const email = txt(b.email, 200).toLowerCase();
   const { data: t } = await sb.from("trocas")
-    .select("id,protocolo,status,solucao,solucao_pedida,motivo,itens,resposta_cliente,novo_pedido_numero,reembolso_valor,criado_em,order_number,email")
+    .select("id,protocolo,status,solucao,solucao_pedida,motivo,itens,resposta_cliente,novo_pedido_numero,reembolso_valor,vale_valor,vale_codigo,criado_em,order_number,email")
     .eq("store", store).eq("protocolo", prot).maybeSingle();
   if (!t || t.email !== email) { await sleep(600); return erro("Não encontramos essa solicitação. Confira o protocolo e o e-mail.", 404); }
   const { data: ev } = await sb.from("trocas_eventos").select("em,tipo,texto").eq("troca_id", t.id).eq("publico", true).order("em");
@@ -326,6 +339,7 @@ async function acaoConsultar(store: string, b: Record<string, unknown>) {
     protocolo: t.protocolo, pedido: t.order_number, status: NOME_STATUS[t.status] ?? t.status, status_id: t.status,
     motivo: t.motivo, solucao: NOME_SOLUCAO[t.solucao ?? t.solucao_pedida], resposta: t.resposta_cliente,
     novo_pedido: t.novo_pedido_numero, reembolso: t.reembolso_valor, criado_em: t.criado_em,
+    vale_valor: t.vale_valor, vale_codigo: t.vale_codigo,
     itens: (t.itens as { titulo: string; variante: string | null; quantidade: number; nova_variante: string | null }[])
       .map((i) => ({ titulo: i.titulo, variante: i.variante, quantidade: i.quantidade, nova_variante: i.nova_variante })),
     historico: ev ?? [],

@@ -11,7 +11,7 @@ import { Farolzinho } from "../components/Farolzinho";
 import { Chip, btnPrim, btnSec, inputCls } from "../components/time";
 
 type Status = "nova" | "analise" | "aprovada" | "recusada" | "concluida";
-type Solucao = "troca" | "reenvio" | "reembolso";
+type Solucao = "troca" | "reenvio" | "reembolso" | "vale";
 type Variante = { id: string; titulo: string; disponivel: boolean };
 type Item = {
   line_id: string; product_id: string | null; variant_id: string | null; titulo: string; variante: string | null;
@@ -25,13 +25,15 @@ type Troca = {
   solucao_pedida: Solucao; solucao: Solucao | null; status: Status; itens: Item[]; fotos: string[];
   resposta_cliente: string; novo_pedido_id: string | null; novo_pedido_numero: string | null;
   reembolso_valor: number | null; reembolso_id: string | null; criado_em: string; atualizado_em: string;
+  vale_oferecido: boolean; vale_valor: number | null; vale_codigo: string | null;
   atualizado_por: string | null; concluido_em: string | null;
 };
 type Evento = { id: number; em: string; quem: string | null; tipo: string; texto: string; publico: boolean };
 type Motivo = { nome: string; foto: boolean; solucoes: Solucao[] };
-type Config = { ativo: boolean; prazo_dias: number; motivos: Motivo[]; texto_intro: string; discord_canal: string | null; proximo_numero: number; prefixo: string };
+type Config = { ativo: boolean; prazo_dias: number; motivos: Motivo[]; texto_intro: string; discord_canal: string | null; proximo_numero: number; prefixo: string; vale_ativo: boolean; vale_bonus: number };
 type Resumo = {
   total: number; itens: number; itens_vendidos: number; abertas: number; novas: number; reembolsado: number; tempo_medio_h: number | null;
+  vale_oferecido: number; vale_aceito: number; vale_total: number;
   por_status: Partial<Record<Status, number>>; por_solucao: Partial<Record<Solucao, number>>;
   por_motivo: { motivo: string; n: number }[]; por_familia: { familia: string; nome: string | null; qtd: number; solicitacoes: number }[];
 };
@@ -43,11 +45,14 @@ const STATUS: Record<Status, { nome: string; cls: string }> = {
   recusada: { nome: "Recusada", cls: "border-line bg-white text-muted" },
   concluida: { nome: "Concluída", cls: "border-bom/30 bg-[#E3F4EA] text-bom" },
 };
-const SOLUCAO: Record<Solucao, string> = { troca: "Troca de tamanho/modelo", reenvio: "Reenvio", reembolso: "Reembolso" };
+const SOLUCAO: Record<Solucao, string> = { troca: "Troca de tamanho/modelo", reenvio: "Reenvio", reembolso: "Reembolso", vale: "Vale-compras" };
+/** Soluções que o cliente pode escolher direto num motivo (o vale aparece como oferta no lugar do reembolso). */
+const SOLUCOES_MOTIVO: Solucao[] = ["troca", "reenvio", "reembolso"];
 const OPCOES: { id: Solucao; nome: string; desc: string }[] = [
   { id: "troca", nome: "Troca de tamanho/modelo", desc: "Feita à mão: reembolso da peça na INK e pedido novo com o tamanho ou modelo escolhido." },
   { id: "reenvio", nome: "Reenvio", desc: "Feito à mão: reembolso na INK e pedido novo com a mesma peça (defeito, erro, avaria)." },
   { id: "reembolso", nome: "Reembolso", desc: "Estorno total ou parcial no pedido original." },
+  { id: "vale", nome: "Vale-compras", desc: "Cartão-presente na Shopify com o valor dos itens + bônus, criado à mão." },
 ];
 const linkBase = "font-semibold underline decoration-line underline-offset-4 hover:decoration-current disabled:opacity-60";
 const linkCls = `${linkBase} text-body`;
@@ -249,6 +254,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
   const [reembolso, setReembolso] = useState<{ total: number; valor: string; notificar: boolean } | null>(null);
   const [vt, setVt] = useState(0);
   const [numeroNovo, setNumeroNovo] = useState("");
+  const [codigoVale, setCodigoVale] = useState("");
   const solucao = t.solucao ?? t.solucao_pedida;
   const fechada = t.status === "concluida" || t.status === "recusada";
   const resolvida = !!t.novo_pedido_id || !!t.reembolso_id;
@@ -285,6 +291,13 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
     const n = numeroNovo.trim();
     if (!window.confirm(`Marcar ${solucao === "troca" ? "a troca" : "o reenvio"} como feito${n ? ` (pedido novo ${n})` : ""}? A solicitação fica concluída e o cliente vê isso na consulta do protocolo.`)) return;
     if (await atualizar({ ...(n ? { novo_pedido_numero: n } : {}), status: "concluida" }, `${solucao === "troca" ? "Troca" : "Reenvio"} marcado como feito.`)) setNumeroNovo("");
+  }
+
+  async function concluirVale() {
+    const cod = codigoVale.trim();
+    if (!cod) { setAviso({ ok: false, texto: "Informe o código do vale-compras criado na Shopify." }); return; }
+    if (!window.confirm(`Marcar o vale-compras (${cod}) como enviado? A solicitação fica concluída e o cliente vê o código na consulta do protocolo.`)) return;
+    if (await atualizar({ vale_codigo: cod, status: "concluida" }, "Vale-compras registrado.")) setCodigoVale("");
   }
 
   async function previaReembolso() {
@@ -356,7 +369,10 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
           <div className="text-muted">Itens da solicitação: {money2(valorItens)}</div>
         </Info>
         <Info rotulo="O cliente quer">
-          <div className="font-semibold">{SOLUCAO[t.solucao_pedida]}</div>
+          <div className="font-semibold">
+            {SOLUCAO[t.solucao_pedida]}{t.solucao_pedida === "vale" && t.vale_valor != null ? ` de ${money2(t.vale_valor)}` : ""}
+          </div>
+          {t.vale_oferecido && <div className="text-[12px] text-muted">{t.solucao_pedida === "vale" ? "Aceitou o vale no lugar do reembolso" : "Recusou o vale-compras"}</div>}
           <div className="text-muted">Motivo: {t.motivo}</div>
         </Info>
       </div>
@@ -433,7 +449,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="text-muted">
                 {t.status === "recusada" ? "Esta solicitação foi recusada." : (
-                  <>✓ {SOLUCAO[solucao]} feita{t.novo_pedido_numero ? <> · pedido novo <b className="text-ink">{t.novo_pedido_numero}</b></> : ""}.</>
+                  <>✓ {SOLUCAO[solucao]} feita{t.novo_pedido_numero ? <> · pedido novo <b className="text-ink">{t.novo_pedido_numero}</b></> : ""}{t.vale_codigo ? <> · código <b className="text-ink">{t.vale_codigo}</b></> : ""}.</>
                 )}
               </span>
               <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Reabrir</button>
@@ -441,7 +457,7 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
           ) : (
             <>
               <p className="m-0 text-[13px] font-extrabold text-muted">1. Como vamos resolver?</p>
-              <div role="radiogroup" aria-label="Solução" className="mt-2 grid gap-2 sm:grid-cols-3">
+              <div role="radiogroup" aria-label="Solução" className="mt-2 grid gap-2 sm:grid-cols-2">
                 {OPCOES.map((o) => {
                   const on = solucao === o.id;
                   return (
@@ -468,7 +484,22 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
               </div>
 
               <p className="m-0 mt-5 text-[13px] font-extrabold text-muted">2. Finalizar</p>
-              {solucao !== "reembolso" ? (
+              {solucao === "vale" ? (
+                <div className="mt-2 rounded-xl border border-line bg-ground p-4 text-sm">
+                  <p className="m-0 font-bold">Por enquanto o vale-compras é criado à mão:</p>
+                  <ol className="m-0 mt-1.5 pl-5 text-body">
+                    <li>Na Shopify, em Produtos › Cartões-presente, criar um cartão de <b>{money2(t.vale_valor ?? valorItens)}</b>{t.vale_valor == null ? " (valor dos itens; some o bônus se quiser)" : ""} para {t.email}.</li>
+                    <li>Copiar o código do cartão e colar aqui.</li>
+                  </ol>
+                  <div className="mt-3 flex flex-wrap items-end gap-3">
+                    <label className="flex flex-col gap-1 text-[12px] font-bold text-muted">
+                      Código do vale
+                      <input className={`${inputCls} w-56 font-normal`} value={codigoVale} onChange={(e) => setCodigoVale(e.target.value)} placeholder="Ex.: ABCD 1234 EFGH 5678" />
+                    </label>
+                    <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={concluirVale}>Marcar vale como enviado</button>
+                  </div>
+                </div>
+              ) : solucao !== "reembolso" ? (
                 <div className="mt-2 rounded-xl border border-line bg-ground p-4 text-sm">
                   <p className="m-0 font-bold">Por enquanto {solucao === "troca" ? "a troca" : "o reenvio"} é feito à mão:</p>
                   <ol className="m-0 mt-1.5 pl-5 text-body">
@@ -583,11 +614,16 @@ function Indicadores({ store, tick }: { store: string; tick: number }) {
   return (
     <>
       <p className="m-0 text-sm text-muted">{diaMes(period.start)} a {diaMes(period.end)} · pela data em que o cliente abriu a solicitação</p>
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Kpi label="Solicitações" value={num(r.total)} sub={`${num(r.itens)} ${r.itens === 1 ? "item" : "itens"}`} />
         <Kpi label="Taxa de troca" value={pct(taxa)} sub={`dos ${num(r.itens_vendidos)} itens vendidos no período`} />
         <Kpi label="Abertas agora" value={num(r.abertas)} sub={r.novas ? `${num(r.novas)} sem resposta` : "nenhuma nova"} />
         <Kpi label="Reembolsado" value={money2(r.reembolsado)} sub={r.tempo_medio_h != null ? `resolve em ${r.tempo_medio_h < 48 ? `${Math.round(r.tempo_medio_h)} h` : `${Math.round(r.tempo_medio_h / 24)} dias`} em média` : undefined} />
+        <Kpi
+          label="Vale no lugar do reembolso"
+          value={r.vale_oferecido ? pct((r.vale_aceito / r.vale_oferecido) * 100) : "—"}
+          sub={r.vale_oferecido ? `${num(r.vale_aceito)} de ${num(r.vale_oferecido)} aceitaram · ${money2(r.vale_total)} em vales` : "nenhuma oferta no período"}
+        />
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Por motivo">
@@ -652,7 +688,7 @@ function Configuracao({ store, onFechar }: { store: string; onFechar: () => void
     if (motivos.some((m) => !m.solucoes?.length)) { setErro("Cada motivo precisa de pelo menos uma solução."); return; }
     const { error } = await supabase.rpc("trocas_config_salvar", {
       p_store: store,
-      p: { ativo: c.ativo, prazo_dias: c.prazo_dias, motivos, texto_intro: c.texto_intro, discord_canal: c.discord_canal ?? "" },
+      p: { ativo: c.ativo, prazo_dias: c.prazo_dias, motivos, texto_intro: c.texto_intro, discord_canal: c.discord_canal ?? "", vale_ativo: c.vale_ativo, vale_bonus: c.vale_bonus },
     });
     if (error) setErro(error.message); else { setErro(null); setSalvo(true); setTimeout(() => setSalvo(false), 2500); }
   }
@@ -683,7 +719,7 @@ function Configuracao({ store, onFechar }: { store: string; onFechar: () => void
           <div key={i} className="flex flex-wrap items-center gap-3 rounded-xl border border-line px-3 py-2 text-sm">
             <input className={`${inputCls} min-w-[220px] flex-1`} value={m.nome} onChange={(e) => mudaMotivo(i, { nome: e.target.value })} aria-label="Nome do motivo" />
             <label className="flex items-center gap-1.5"><input type="checkbox" checked={m.foto} onChange={(e) => mudaMotivo(i, { foto: e.target.checked })} /> Foto obrigatória</label>
-            {(Object.keys(SOLUCAO) as Solucao[]).map((s) => (
+            {SOLUCOES_MOTIVO.map((s) => (
               <label key={s} className="flex items-center gap-1.5">
                 <input type="checkbox" checked={(m.solucoes ?? []).includes(s)} onChange={() => alternaSol(i, s)} /> {s === "troca" ? "Troca" : s === "reenvio" ? "Reenvio" : "Reembolso"}
               </label>
@@ -697,6 +733,20 @@ function Configuracao({ store, onFechar }: { store: string; onFechar: () => void
         ))}
       </div>
       <button type="button" className={`${btnSec} mt-2`} onClick={() => setC({ ...c, motivos: [...c.motivos, { nome: "", foto: false, solucoes: ["troca", "reenvio", "reembolso"] }] })}>Adicionar motivo</button>
+
+      <h3 className="m-0 mt-5 text-sm font-extrabold">Vale-compras no lugar do reembolso</h3>
+      <p className="m-0 mt-0.5 text-[12px] text-muted">Quando o cliente escolhe reembolso, a página oferece um vale no valor dos itens + o bônus.</p>
+      <div className="mt-2 flex flex-wrap items-center gap-5 text-sm font-semibold">
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={c.vale_ativo} onChange={(e) => setC({ ...c, vale_ativo: e.target.checked })} />
+          Oferecer vale-compras
+        </label>
+        <label className="flex items-center gap-2">
+          Bônus de R$
+          <input type="number" min={0} step={1} className={`${inputCls} w-24`} value={c.vale_bonus} disabled={!c.vale_ativo}
+            onChange={(e) => setC({ ...c, vale_bonus: Math.max(0, Number(e.target.value) || 0) })} />
+        </label>
+      </div>
 
       <label className="mt-5 block text-sm font-semibold">
         Canal do Discord para avisar solicitações novas (ID do canal)
