@@ -105,12 +105,20 @@ function novoPedidoPF(store: string, o: { id: string; name?: string; createdAt: 
   // deno-lint-ignore no-explicit-any
   return { store, order_id: o.id, pedido: o.name ? o.name.replace(/^#/, "").toUpperCase() : null, dia: diaSP(o.createdAt), frete: money(o.totalShippingPriceSet as any), porVendor: new Map() };
 }
-function linhaPF(p: PedidoPF, vendor: string, qtd: number, receita: number, custoUnit: number | null) {
+// Variante que é kit ("2 Canecas (Casal)"): cada unidade vendida conta como N itens do fornecedor.
+// O custo da variante na Shopify já é o do kit, então o custo continua custo × quantidade.
+function unidadesPorVariante(variante: string | null | undefined): number {
+  const m = (variante ?? "").match(/(\d+)\s*canecas?\b/i);
+  const n = m ? Number(m[1]) : 1;
+  return n >= 1 && n <= 20 ? n : 1;
+}
+function linhaPF(p: PedidoPF, vendor: string, qtdLinha: number, receita: number, custoUnit: number | null, variante?: string | null) {
   const v = vendor ?? "";
+  const qtd = qtdLinha * unidadesPorVariante(variante);
   const r = p.porVendor.get(v) ?? { store: p.store, order_id: p.order_id, pedido: p.pedido, dia: p.dia, vendor: v, itens: 0, receita: 0, custo: 0, receita_sem_custo: 0, itens_sem_custo: 0, frete_cobrado: 0 };
   r.itens += qtd;
   r.receita += receita;
-  if (custoUnit != null && custoUnit > 0) r.custo += custoUnit * qtd;
+  if (custoUnit != null && custoUnit > 0) r.custo += custoUnit * qtdLinha;
   else if (qtd > 0) { r.receita_sem_custo += receita; r.itens_sem_custo += qtd; }
   p.porVendor.set(v, r);
 }
@@ -273,7 +281,7 @@ async function recente(store: string) {
         const custo = li.variant?.inventoryItem?.unitCost?.amount;
         const c = custo != null ? Number(custo) : null;
         somarLinha(d, li.currentQuantity ?? 0, money(li.discountedTotalSet), c);
-        linhaPF(pf, li.product?.vendor ?? "", li.currentQuantity ?? 0, money(li.discountedTotalSet), c);
+        linhaPF(pf, li.product?.vendor ?? "", li.currentQuantity ?? 0, money(li.discountedTotalSet), c, li.variantTitle);
       }
       pfs.push(...fecharPF(pf));
       dias.set(dia, d);
@@ -342,7 +350,7 @@ async function lerBulk(store: string, url: string | null) {
       const c = custo != null ? Number(custo) : null;
       somarLinha(d, o.currentQuantity ?? 0, money(o.discountedTotalSet), c);
       const pf = pfMap.get(o.__parentId);
-      if (pf) linhaPF(pf, o.product?.vendor ?? "", o.currentQuantity ?? 0, money(o.discountedTotalSet), c);
+      if (pf) linhaPF(pf, o.product?.vendor ?? "", o.currentQuantity ?? 0, money(o.discountedTotalSet), c, o.variantTitle);
       const info = pedidoInfo.get(o.__parentId);
       const sc = info ? semCusto(store, info, o) : null;
       if (sc) sem.push(sc);
