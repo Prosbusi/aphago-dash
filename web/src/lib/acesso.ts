@@ -24,6 +24,7 @@ export const telasLoja = (id: string): Tela[] => [
   { chave: `${id}:vip`, area: id, nome: "Grupo VIP", rota: `/${id}/comunicacao/vip` },
   { chave: `${id}:push`, area: id, nome: "Push", rota: `/${id}/comunicacao/push` },
   { chave: `${id}:email`, area: id, nome: "E-mail", rota: `/${id}/comunicacao/email` },
+  { chave: `${id}:trocas`, area: id, nome: "Trocas", rota: `/${id}/trocas` },
 ];
 
 export const TELAS_TIME: Tela[] = [
