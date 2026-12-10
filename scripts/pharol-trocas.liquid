@@ -149,7 +149,9 @@
   .ptr-hist small { color: #8A817C; display: block; }
   .ptr-resposta { background: #F8F5F3; border-radius: 12px; padding: 12px 14px; white-space: pre-wrap; }
   .ptr-aviso { background: #F8F5F3; border-radius: 14px; padding: 18px 20px; font-size: 15px; line-height: 1.55; }
-  .ptr-aviso p { margin: 0 0 10px !important; }
+  .ptr-aviso p, .ptr-aviso ul { margin: 0 0 10px !important; }
+  .ptr-aviso ul { padding-left: 20px; }
+  .ptr-aviso li { margin-bottom: 6px; }
   .ptr-aviso p:last-child { margin-bottom: 0 !important; }
   .ptr-aviso a { color: var(--ptr-cor); }
   button.ptr-opcao { width: 100%; font: inherit; color: inherit; text-align: left; }
@@ -295,10 +297,15 @@
       var l = ['itens', 'motivo', 'solucao', 'detalhes'];
       // a etapa do vale conta desde o início enquanto o reembolso ainda é possível, para o total não crescer no meio do caminho
       var m = motivoAtual();
-      var podeReembolso = !st.solucao ? (!m || m.solucoes.indexOf('reembolso') >= 0) : st.solucao === 'reembolso';
+      var podeReembolso = devolucaoAberta() && (!st.solucao ? (!m || m.solucoes.indexOf('reembolso') >= 0) : st.solucao === 'reembolso');
       if (cfg && cfg.vale_ativo && podeReembolso) l.push('vale');
       l.push('revisao');
       return l;
+    }
+    function devolucaoAberta() { return st.pedido.dentro_devolucao !== false; }
+    function solucoesDisponiveis() {
+      var m = motivoAtual();
+      return (m ? m.solucoes : []).filter(function (s) { return s !== 'reembolso' || devolucaoAberta(); });
     }
     function selecionados() { return Object.keys(st.sel).map(Number).sort(function (a, b) { return a - b; }); }
     function motivoAtual() { if (st && st.tipo === 'quadro') return MOTIVO_QUADRO; return cfg && cfg.motivos.find(function (m) { return m.nome === st.motivo; }); }
@@ -376,8 +383,9 @@
             el('span', { classe: 'ptr-marca', 'aria-hidden': 'true', texto: st.motivo === m.nome ? '✓' : '' })
           ], function () {
             st.motivo = m.nome;
-            if (st.solucao && m.solucoes.indexOf(st.solucao) < 0) { st.solucao = null; st.vale = null; }
-            if (m.solucoes.length === 1) st.solucao = m.solucoes[0];
+            var disp = solucoesDisponiveis();
+            if (st.solucao && disp.indexOf(st.solucao) < 0) { st.solucao = null; st.vale = null; }
+            if (disp.length === 1) st.solucao = disp[0];
             mostrar();
           }));
         });
@@ -387,7 +395,11 @@
       if (passo === 'solucao') {
         h.textContent = 'Como prefere resolver?';
         var ls = el('div', { classe: 'ptr-lista', role: 'radiogroup' });
-        motivoAtual().solucoes.forEach(function (s) {
+        var disp = solucoesDisponiveis();
+        if (!devolucaoAberta() && motivoAtual().solucoes.indexOf('reembolso') >= 0) {
+          box.appendChild(el('p', { classe: 'ptr-sub', texto: 'O prazo de ' + p.prazo_devolucao_dias + ' dias para devolução e reembolso terminou em ' + data(p.devolucao_ate) + '.' + (disp.length ? ' Ainda dá para resolver das formas abaixo.' : ' Fale com a gente pelo atendimento.') }));
+        }
+        disp.forEach(function (s) {
           var d = DESC[s] || { icone: '•', texto: '' };
           ls.appendChild(opcao(st.solucao === s, 'radio', 'solucao', [
             el('span', { classe: 'ptr-icone', 'aria-hidden': 'true', texto: d.icone }),
@@ -628,7 +640,7 @@
       "type": "richtext",
       "id": "aviso_quadros",
       "label": "Aviso para quadros",
-      "default": "<p><strong>🖼️ SOBRE QUADROS PERSONALIZADOS</strong></p><p>Seu quadro é feito a partir da sua foto, especialmente para você 🤍</p><p>Antes da produção, você recebe uma prévia para aprovar, e a produção só começa depois da sua aprovação. Por isso, depois de aprovado, o quadro personalizado <strong>não tem troca nem devolução</strong>.</p><p><strong>📦 CHEGOU DANIFICADO OU COM DEFEITO?</strong></p><p>Aí é com a gente! Produzimos e enviamos um quadro exatamente igual, sem nenhum custo para você.</p><p>✔️ Avaria no transporte, como moldura quebrada ou tela amassada</p><p>✔️ Defeito de fabricação</p><p>📸 No formulário, envie fotos do quadro inteiro, do detalhe do problema e, se puder, da embalagem.</p><p>🗓️ O prazo para avisar é de até 30 dias após o recebimento do produto.</p><p><strong>💡 Dica importante</strong></p><p>📦 Você encontra o número do pedido no e-mail de confirmação da compra.</p>"
+      "default": "<p>✨ Ao personalizar, seu produto é feito especialmente para você — único e exclusivo! Por isso, revise com carinho antes de finalizar. 💜 Como é sob medida, não conseguimos reaproveitá-lo depois. Trocas e reembolsos só são possíveis nos casos especificados abaixo. Obrigado pela compreensão e apoio!</p><ul><li>Pedidos que ainda não foram para a produção: conseguimos cancelar e reembolsar.</li><li>Defeito na peça ou produto danificado no transporte (📸 com envio de fotos e aprovação na devolução).</li><li>Entrega realizada após o prazo informado. Consulte os prazos informados na hora da compra.</li></ul><p>Caso sua solicitação seja aprovada, seu reembolso será realizado em até 10 dias úteis após a devolução do(s) produto(s). O prazo para solicitação de troca é de 30 dias, e de devolução e reembolso é de 7 dias após o recebimento do produto.</p><p><strong>💡 Dica importante para continuar</strong></p><p>📦 Você encontra o número do pedido no e-mail de confirmação da compra.</p>"
     }
   ],
   "presets": [

@@ -30,7 +30,7 @@ type Troca = {
 };
 type Evento = { id: number; em: string; quem: string | null; tipo: string; texto: string; publico: boolean };
 type Motivo = { nome: string; foto: boolean; solucoes: Solucao[] };
-type Config = { ativo: boolean; prazo_dias: number; motivos: Motivo[]; texto_intro: string; discord_canal: string | null; proximo_numero: number; prefixo: string; vale_ativo: boolean; vale_bonus: number };
+type Config = { ativo: boolean; prazo_dias: number; prazo_devolucao_dias: number; motivos: Motivo[]; texto_intro: string; discord_canal: string | null; proximo_numero: number; prefixo: string; vale_ativo: boolean; vale_bonus: number };
 type Resumo = {
   total: number; itens: number; itens_vendidos: number; abertas: number; novas: number; reembolsado: number; tempo_medio_h: number | null;
   vale_oferecido: number; vale_aceito: number; vale_total: number;
@@ -689,7 +689,7 @@ function Configuracao({ store, onFechar }: { store: string; onFechar: () => void
     if (motivos.some((m) => !m.solucoes?.length)) { setErro("Cada motivo precisa de pelo menos uma solução."); return; }
     const { error } = await supabase.rpc("trocas_config_salvar", {
       p_store: store,
-      p: { ativo: c.ativo, prazo_dias: c.prazo_dias, motivos, texto_intro: c.texto_intro, discord_canal: c.discord_canal ?? "", vale_ativo: c.vale_ativo, vale_bonus: c.vale_bonus },
+      p: { ativo: c.ativo, prazo_dias: c.prazo_dias, prazo_devolucao_dias: c.prazo_devolucao_dias, motivos, texto_intro: c.texto_intro, discord_canal: c.discord_canal ?? "", vale_ativo: c.vale_ativo, vale_bonus: c.vale_bonus },
     });
     if (error) setErro(error.message); else { setErro(null); setSalvo(true); setTimeout(() => setSalvo(false), 2500); }
   }
@@ -701,12 +701,19 @@ function Configuracao({ store, onFechar }: { store: string; onFechar: () => void
           <input type="checkbox" checked={c.ativo} onChange={(e) => setC({ ...c, ativo: e.target.checked })} />
           Receber solicitações na página da loja
         </label>
-        <label className="flex items-center gap-2 text-sm font-semibold">
-          Prazo
-          <input type="number" min={1} max={365} className={`${inputCls} w-20`} value={c.prazo_dias} onChange={(e) => setC({ ...c, prazo_dias: Math.max(1, Number(e.target.value) || 1) })} />
-          dias
-        </label>
-        <p className="m-0 self-center text-[12px] text-muted">Contados da entrega, quando a Shopify tem a data; senão, da compra.</p>
+        <div className="flex flex-wrap items-center gap-4 text-sm font-semibold">
+          <label className="flex items-center gap-2">
+            Troca e reenvio
+            <input type="number" min={1} max={365} className={`${inputCls} w-20`} value={c.prazo_dias} onChange={(e) => setC({ ...c, prazo_dias: Math.max(1, Number(e.target.value) || 1) })} />
+            dias
+          </label>
+          <label className="flex items-center gap-2">
+            Devolução e reembolso
+            <input type="number" min={1} max={365} className={`${inputCls} w-20`} value={c.prazo_devolucao_dias} onChange={(e) => setC({ ...c, prazo_devolucao_dias: Math.max(1, Number(e.target.value) || 1) })} />
+            dias
+          </label>
+        </div>
+        <p className="m-0 self-center text-[12px] text-muted">Contados da entrega quando a Shopify tem a data; senão, do envio; sem envio, da compra.</p>
       </div>
       <label className="mt-4 block text-sm font-semibold">
         Texto no topo da página
