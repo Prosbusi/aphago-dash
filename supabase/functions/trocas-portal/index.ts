@@ -166,15 +166,25 @@ const dataEntrega = (o: PedidoShopify) =>
   o.fulfillments.map((f) => f.deliveredAt).filter(Boolean).sort().pop() ?? null;
 
 async function configDe(store: string) {
-  const { data } = await sb.from("trocas_config").select("ativo,prazo_dias,motivos,texto_intro,discord_canal,vale_ativo,vale_bonus").eq("store", store).single();
-  return data as { ativo: boolean; prazo_dias: number; motivos: { nome: string; foto: boolean; solucoes: string[] }[]; texto_intro: string; discord_canal: string | null; vale_ativo: boolean; vale_bonus: number } | null;
+  const { data } = await sb.from("trocas_config").select("ativo,prazo_dias,prazo_devolucao_dias,motivos,texto_intro,discord_canal,vale_ativo,vale_bonus").eq("store", store).single();
+  return data as { ativo: boolean; prazo_dias: number; prazo_devolucao_dias: number; motivos: { nome: string; foto: boolean; solucoes: string[] }[]; texto_intro: string; discord_canal: string | null; vale_ativo: boolean; vale_bonus: number } | null;
+}
+
+/** Data de recebimento: entrega (quando a transportadora informa), senão envio, senão compra. */
+function baseDoPrazo(o: PedidoShopify) {
+  const entrega = dataEntrega(o);
+  if (entrega) return { base: entrega, tipo: "entrega" };
+  const envio = o.fulfillments.map((f) => f.createdAt).filter(Boolean).sort().pop();
+  if (envio) return { base: envio, tipo: "envio" };
+  return { base: o.createdAt, tipo: "compra" };
 }
 
 function prazo(o: PedidoShopify, dias: number) {
-  const base = dataEntrega(o) ?? o.createdAt;
+  const { base, tipo } = baseDoPrazo(o);
   const limite = new Date(new Date(base).getTime() + dias * 86_400_000);
-  return { base, limite: limite.toISOString(), dentro: Date.now() <= limite.getTime() };
+  return { base, tipo, limite: limite.toISOString(), dentro: Date.now() <= limite.getTime() };
 }
+const DEVOLUCAO = ["reembolso", "vale"];
 
 async function solicitacoesDoPedido(orderId: string) {
   const { data } = await sb.from("trocas").select("protocolo,status,itens,criado_em").eq("order_id", orderId).order("criado_em");
@@ -223,6 +233,7 @@ async function acaoBuscar(store: string, b: Record<string, unknown>) {
   }
   if (o.cancelledAt) return erro("Este pedido foi cancelado.");
   const p = prazo(o, c.prazo_dias);
+  const pd = prazo(o, c.prazo_devolucao_dias);
   const sols = await solicitacoesDoPedido(o.id);
   const usados = jaPedido(sols);
   const itens = o.lineItems.nodes
@@ -240,7 +251,8 @@ async function acaoBuscar(store: string, b: Record<string, unknown>) {
     });
   return json({
     pedido: o.name, cliente: o.customer?.firstName ?? o.shippingAddress?.firstName ?? null, data: o.createdAt, entregue_em: dataEntrega(o), prazo_ate: p.limite, dentro_do_prazo: p.dentro,
-    prazo_dias: c.prazo_dias, itens,
+    prazo_dias: c.prazo_dias, prazo_base: p.tipo,
+    devolucao_ate: pd.limite, dentro_devolucao: pd.dentro, prazo_devolucao_dias: c.prazo_devolucao_dias, itens,
     solicitacoes: sols.map((s) => ({ protocolo: s.protocolo, status: NOME_STATUS[s.status] ?? s.status, criado_em: s.criado_em })),
   });
 }
@@ -265,6 +277,9 @@ async function acaoEnviar(store: string, nomeLoja: string, b: Record<string, unk
     : !motivo.solucoes?.length || motivo.solucoes.includes(solucao);
   if (!SOLUCOES.includes(solucao as typeof SOLUCOES[number]) || !permitida) {
     return erro("Escolha como prefere resolver.");
+  }
+  if (DEVOLUCAO.includes(solucao) && !prazo(o, c.prazo_devolucao_dias).dentro) {
+    return erro(`O prazo de ${c.prazo_devolucao_dias} dias para devolução e reembolso deste pedido já passou. Ainda dá para pedir troca.`);
   }
   const descricao = txt(b.descricao, 3000);
   if (descricao.length < 5) return erro("Conte pra gente o que aconteceu.");
