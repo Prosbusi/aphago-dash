@@ -4,6 +4,8 @@
 //   { acao: "pedido", id }                 -> DESLIGADO: troca/reenvio são manuais (reembolso na INK antes)
 //   { acao: "previa_reembolso", id }       -> quanto a Shopify sugere estornar pelos itens da solicitação
 //   { acao: "reembolsar", id, valor, notificar } -> estorna o valor (até o sugerido) no pedido original
+//   { acao: "rastreio", id, notificar }    -> grava o link de rastreio da troca (trocas.rastreio_url) no envio do pedido
+//                                              original e, com notificar, a Shopify manda o e-mail de atualização de envio
 // Pedido de troca: mesmo produto, a variante nova (se houver) e toda a personalização do item original
 // (inclusive os campos ocultos do Customily), 100% de desconto, mesmo endereço, tag "troca" e o protocolo.
 import { createClient } from "npm:@supabase/supabase-js@2.45.4";
@@ -14,6 +16,8 @@ const STORES: Record<string, { prefix: string; shop: string }> = {
   abrasso: { prefix: "ABRASSO_", shop: "abrasso.myshopify.com" },
 };
 const PERMISSOES = ["write_draft_orders", "write_orders"];
+// rastreio: o envio pode ser da loja (merchant managed) ou de um app de fulfillment como a INK (third party)
+const PERMISSOES_RASTREIO = ["write_merchant_managed_fulfillment_orders", "write_third_party_fulfillment_orders"];
 
 const cors = {
   "Access-Control-Allow-Origin": "*",
@@ -57,7 +61,9 @@ async function gql(c: { shop: string; token: string }, query: string, variables:
     if (body.errors) {
       const txt = JSON.stringify(body.errors);
       if (/access denied|ACCESS_DENIED|required access/i.test(txt)) {
-        throw new Error("O app da loja na Shopify ainda não tem permissão para isso (write_draft_orders / write_orders).");
+        throw new Error(/fulfillment/i.test(query)
+          ? `O app da loja na Shopify ainda não tem permissão para mexer em envios (${PERMISSOES_RASTREIO.join(" e ")}).`
+          : "O app da loja na Shopify ainda não tem permissão para isso (write_draft_orders / write_orders).");
       }
       throw new Error(txt.slice(0, 500));
     }
@@ -73,7 +79,7 @@ type Item = {
 type Troca = {
   id: string; store: string; protocolo: string; order_id: string; order_number: string; email: string; status: string;
   solucao: string | null; solucao_pedida: string; itens: Item[]; endereco: Record<string, string | null> | null;
-  novo_pedido_id: string | null; reembolso_id: string | null;
+  novo_pedido_id: string | null; reembolso_id: string | null; rastreio_url: string | null;
 };
 
 async function evento(id: string, quem: string, tipo: string, texto: string, publico = false) {
@@ -192,6 +198,32 @@ async function reembolsar(t: Troca, quem: string, valorPedido: number, notificar
   return { valor: pago };
 }
 
+/** Troca o rastreio do envio do pedido original pelo link da troca. A Shopify avisa o cliente se notificar = true. */
+async function atualizarRastreio(t: Troca, quem: string, notificar: boolean) {
+  const url = (t.rastreio_url ?? "").trim();
+  if (!/^https?:\/\//i.test(url)) throw new Error("Salve o link de rastreio da troca antes de atualizar na Shopify.");
+  const c = await shopify(t.store);
+  const d = await gql(c, `query ($id: ID!) { order(id: $id) { name fulfillments(first: 20) { id status createdAt trackingInfo { company number url } } } }`, { id: t.order_id });
+  if (!d.order) throw new Error("Pedido original não encontrado na Shopify.");
+  const envios = (d.order.fulfillments ?? []) as { id: string; status: string; createdAt: string; trackingInfo: { company: string | null; number: string | null; url: string | null }[] }[];
+  const envio = envios.filter((f) => f.status !== "CANCELLED" && f.status !== "FAILURE").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (!envio) throw new Error(`O pedido ${t.order_number} ainda não tem envio na Shopify; não há rastreio para trocar.`);
+  // código = último pedaço do link (ex.: .../tracking/11011/INK422875API)
+  const ultimo = decodeURIComponent(url.split(/[?#]/)[0].replace(/\/+$/, "").split("/").pop() ?? "");
+  const numero = /^[A-Za-z0-9-]{6,40}$/.test(ultimo) ? ultimo : null;
+  const u = await gql(c, `mutation ($id: ID!, $info: FulfillmentTrackingInput!, $n: Boolean) {
+    fulfillmentTrackingInfoUpdate(fulfillmentId: $id, trackingInfoInput: $info, notifyCustomer: $n) {
+      fulfillment { trackingInfo { number url } } userErrors { field message } } }`,
+    { id: envio.id, info: { url, ...(numero ? { number: numero } : {}) }, n: notificar });
+  const errs = u.fulfillmentTrackingInfoUpdate.userErrors;
+  if (errs?.length) throw new Error(errs.map((e: { message: string }) => e.message).join("; "));
+  const antes = envio.trackingInfo.map((x) => [x.company, x.number, x.url].filter(Boolean).join(" · ")).join(" | ") || "sem rastreio";
+  await admin.from("trocas").update({ rastreio_shopify_em: new Date().toISOString(), atualizado_em: new Date().toISOString(), atualizado_por: quem }).eq("id", t.id);
+  await evento(t.id, quem, "rastreio", `Rastreio do pedido ${t.order_number} trocado na Shopify (antes: ${antes})`);
+  await evento(t.id, quem, "rastreio", notificar ? "Rastreio atualizado no seu pedido; enviamos um e-mail com o novo link" : "Rastreio atualizado no seu pedido", true);
+  return { ok: true, numero, notificado: notificar };
+}
+
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
   let trocaId: string | null = null;
@@ -211,7 +243,8 @@ Deno.serve(async (req) => {
       const c = await shopify(b.store);
       const d = await gql(c, "{ currentAppInstallation { accessScopes { handle } } }", {});
       const tem = (d.currentAppInstallation.accessScopes as { handle: string }[]).map((s) => s.handle);
-      return json({ faltando: PERMISSOES.filter((p) => !tem.includes(p)) });
+      return json({ faltando: PERMISSOES.filter((p) => !tem.includes(p)), rastreio_ok: PERMISSOES_RASTREIO.some((p) => tem.includes(p)),
+        faltando_rastreio: PERMISSOES_RASTREIO.filter((p) => !tem.includes(p)) });
     }
 
     trocaId = String(b.id ?? "");
@@ -227,6 +260,7 @@ Deno.serve(async (req) => {
       const s = await sugerido(await shopify(t.store), t as Troca);
       return json({ total: s.total, transacoes: s.transacoes.map((x) => ({ gateway: x.gateway, valor: x.valor })) });
     }
+    if (b.acao === "rastreio") return json(await atualizarRastreio(t as Troca, quem, b.notificar !== false));
     if (b.acao === "reembolsar") return json(await reembolsar(t as Troca, quem, Number(b.valor) || 0, b.notificar !== false));
     return json({ error: "Ação desconhecida" }, 400);
   } catch (e) {
