@@ -4,6 +4,7 @@ import { supabase } from "../../lib/supabase";
 import { MARCAS, type Produto } from "../../lib/time";
 import { Card, ErrorBox, Loading, PageTitle } from "../../components/ui";
 import { btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
+import { ClaudeConfig } from "./Criacao";
 
 // Ligação Pharol ⇄ Grok.
 // Pharol → Grok: botão "Enviar para o Grok" faz POST da ficha na rotina (webhook) do Grok da loja.
@@ -130,7 +131,8 @@ export function GrokConfig() {
 
   return (
     <>
-      <PageTitle title="Grok" sub="Ligação nos dois sentidos, um bot por loja" />
+      <PageTitle title="Integrações" sub="Criação de produtos com o Claude e ligação com o Grok (Grupo VIP e API do Pharol)" />
+      <ClaudeConfig />
       {msg && <p role="status" className="text-sm font-semibold">{msg}</p>}
       {(["aphago", "abrasso"] as const).map((loja) => (
         <LojaGrok key={loja} loja={loja} integ={integ[`grok_${loja}`]} chaves={chaves.filter((c) => c.loja === loja)}
