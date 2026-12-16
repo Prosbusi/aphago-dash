@@ -61,14 +61,38 @@ export function CriacaoPainel({ p, setRecado, onRecarregar }: { p: Produto; setR
     await navigator.clipboard?.writeText(JSON.stringify(data, null, 2));
     setRecado({ tipo: "ok", texto: "Ficha copiada." });
   };
+  // Grok: continua cuidando do Customily e das demais etapas enquanto o fluxo novo é definido
+  const [enviandoGrok, setEnviandoGrok] = useState(false);
+  const enviarGrok = async () => {
+    setEnviandoGrok(true);
+    const { data: req, error } = await supabase.rpc("lancamento_enviar_grok", { p_id: p.id });
+    if (error) { setEnviandoGrok(false); setRecado({ tipo: "erro", texto: error.message }); return; }
+    type Resp = { status?: number; erro?: string; corpo?: string };
+    let resp: Resp | null = null;
+    for (let i = 0; i < 6 && !resp; i++) {
+      await new Promise((r) => setTimeout(r, 1500));
+      const { data } = await supabase.rpc("grok_resposta", { p_req: req });
+      if (data) resp = data as Resp;
+    }
+    setEnviandoGrok(false);
+    onRecarregar();
+    if (!resp) setRecado({ tipo: "aviso", texto: "Enviado. O Grok ainda não respondeu; confira no chat dele." });
+    else if (resp.status && resp.status < 300) setRecado({ tipo: "ok", texto: `${p.codigo} enviado ao Grok da ${MARCAS[p.marca]}.` });
+    else setRecado({ tipo: "erro", texto: `O Grok recusou (${resp.status ?? "sem resposta"}): ${resp.erro ?? resp.corpo ?? ""}` });
+  };
+  const enviadoGrok = p.checks.includes("grok.enviado");
   const muda = (i: number, k: keyof Texto, v: string) => setTextos((t) => t.map((x, j) => (j === i ? { ...x, [k]: v } : x)));
 
   return (
     <div className="rounded-xl border border-line p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="m-0 text-sm font-bold">Criar na Shopify</h3>
+        <h3 className="m-0 text-sm font-bold">Grok, Claude e Shopify</h3>
         <div className="flex flex-wrap gap-2">
           <button type="button" className={btnSec} onClick={copiarFicha}>Copiar ficha</button>
+          <button type="button" className={btnSec} disabled={enviandoGrok} onClick={enviarGrok}
+            title="O Grok cria o Customily e as demais etapas">
+            {enviandoGrok ? "Enviando…" : enviadoGrok ? "Enviar de novo ao Grok" : "Enviar para o Grok"}
+          </button>
           {etapa !== "revisar" && (
             <button type="button" className={btnPrim} disabled={etapa !== "parado"} onClick={escrever}>
               {etapa === "escrevendo" ? "O Claude está escrevendo…" : etapa === "criando" ? "Criando…" : "Criar com o Claude"}
@@ -77,7 +101,7 @@ export function CriacaoPainel({ p, setRecado, onRecarregar }: { p: Produto; setR
         </div>
       </div>
       <p className="mb-0 mt-2 text-xs text-muted">
-        O Claude escreve título e descrição de cada modelo a partir da ficha, seguindo o produto padrão do modelo. Você revisa e o Pharol cria
+        <b className="text-ink">Grok:</b> Customily e as demais etapas, como antes. <b className="text-ink">Claude:</b> o Claude escreve título e descrição de cada modelo a partir da ficha, seguindo o produto padrão do modelo. Você revisa e o Pharol cria
         na Shopify uma cópia do padrão (variantes, preços, opções), sem imagens, <b>não listada</b>, com as tags <b className="font-mono text-ink">{p.codigo}</b> e{" "}
         <b className="font-mono text-ink">{p.codigo}-letra</b>.
       </p>
