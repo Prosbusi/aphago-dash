@@ -26,6 +26,7 @@ type Troca = {
   resposta_cliente: string; novo_pedido_id: string | null; novo_pedido_numero: string | null;
   reembolso_valor: number | null; reembolso_id: string | null; criado_em: string; atualizado_em: string;
   vale_oferecido: boolean; vale_valor: number | null; vale_codigo: string | null;
+  rastreio_url: string | null; rastreio_shopify_em: string | null;
   atualizado_por: string | null; concluido_em: string | null;
 };
 type Evento = { id: number; em: string; quem: string | null; tipo: string; texto: string; publico: boolean };
@@ -254,6 +255,9 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
   const [reembolso, setReembolso] = useState<{ total: number; valor: string; notificar: boolean } | null>(null);
   const [vt, setVt] = useState(0);
   const [numeroNovo, setNumeroNovo] = useState("");
+  const [rastreio, setRastreio] = useState(t.rastreio_url ?? "");
+  const [rastreioShopify, setRastreioShopify] = useState(false);
+  useEffect(() => { setRastreio(t.rastreio_url ?? ""); setRastreioShopify(false); }, [t.id, t.rastreio_url]);
   const [codigoVale, setCodigoVale] = useState("");
   const solucao = t.solucao ?? t.solucao_pedida;
   const fechada = t.status === "concluida" || t.status === "recusada";
@@ -287,9 +291,32 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
     setVt((x) => x + 1);
   }
 
+  /** Salva o link (se mudou) e troca o rastreio do envio do pedido original na Shopify; a Shopify avisa o cliente por e-mail. */
+  async function rastreioNaShopify(): Promise<boolean> {
+    const r = rastreio.trim();
+    if (!/^https?:\/\//i.test(r)) { setAviso({ ok: false, texto: "Cole o link de rastreio (começando com https://) antes de atualizar na Shopify." }); return false; }
+    if (r !== (t.rastreio_url ?? "") && !(await atualizar({ rastreio_url: r }))) return false;
+    setOcupado(true);
+    try {
+      await chamar({ acao: "rastreio", id: t.id, notificar: true });
+      setAviso({ ok: true, texto: `Rastreio do pedido ${t.order_number} atualizado na Shopify. O cliente recebe o e-mail de atualização de envio.` });
+      onMudou(); setVt((x) => x + 1);
+      return true;
+    } catch (e) {
+      setAviso({ ok: false, texto: `Não deu para atualizar o rastreio na Shopify: ${(e as Error).message}` });
+      setVt((x) => x + 1);
+      return false;
+    } finally { setOcupado(false); }
+  }
+
   async function concluirManual() {
     const n = numeroNovo.trim();
-    if (!window.confirm(`Marcar ${solucao === "troca" ? "a troca" : "o reenvio"} como feito${n ? ` (pedido novo ${n})` : ""}? A solicitação fica concluída e o cliente vê isso na consulta do protocolo.`)) return;
+    const r = rastreio.trim();
+    if (r && !/^https?:\/\//i.test(r)) { setAviso({ ok: false, texto: "O rastreio precisa ser um link (começando com https://)." }); return; }
+    const extras = [n ? `pedido novo ${n}` : "", r ? "com link de rastreio" : "", rastreioShopify && r ? "e atualizando o rastreio na Shopify (o cliente recebe e-mail)" : ""].filter(Boolean).join(", ");
+    if (!window.confirm(`Marcar ${solucao === "troca" ? "a troca" : "o reenvio"} como feito${extras ? ` (${extras})` : ""}? A solicitação fica concluída e o cliente vê isso na consulta do protocolo.`)) return;
+    if (r !== (t.rastreio_url ?? "") && !(await atualizar({ rastreio_url: r || null }))) return;
+    if (rastreioShopify && r && !(await rastreioNaShopify())) return; // não conclui se a Shopify recusar
     if (await atualizar({ ...(n ? { novo_pedido_numero: n } : {}), status: "concluida" }, `${solucao === "troca" ? "Troca" : "Reenvio"} marcado como feito.`)) setNumeroNovo("");
   }
 
@@ -450,7 +477,8 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
             <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
               <span className="text-muted">
                 {t.status === "recusada" ? "Esta solicitação foi recusada." : (
-                  <>✓ {SOLUCAO[solucao]} feita{t.novo_pedido_numero ? <> · pedido novo <b className="text-ink">{t.novo_pedido_numero}</b></> : ""}{t.vale_codigo ? <> · código <b className="text-ink">{t.vale_codigo}</b></> : ""}.</>
+                  <>✓ {SOLUCAO[solucao]} feita{t.novo_pedido_numero ? <> · pedido novo <b className="text-ink">{t.novo_pedido_numero}</b></> : ""}{t.vale_codigo ? <> · código <b className="text-ink">{t.vale_codigo}</b></> : ""}.
+                    {t.rastreio_url && <> <a className="underline" href={t.rastreio_url} target="_blank" rel="noreferrer">rastreio ↗</a>{t.rastreio_shopify_em ? " (atualizado na Shopify)" : ""}</>}</>
                 )}
               </span>
               <button type="button" className={btnSec} disabled={ocupado} onClick={() => atualizar({ status: "analise" })}>Reabrir</button>
@@ -512,6 +540,21 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
                       Nº do pedido novo (opcional)
                       <input className={`${inputCls} w-44 font-normal`} value={numeroNovo} onChange={(e) => setNumeroNovo(e.target.value)} placeholder="Ex.: 26127900" />
                     </label>
+                    <label className="flex min-w-[260px] flex-1 flex-col gap-1 text-[12px] font-bold text-muted">
+                      Link de rastreio (opcional)
+                      <input className={`${inputCls} font-normal`} value={rastreio} onChange={(e) => setRastreio(e.target.value)} placeholder="https://… (do fornecedor)" />
+                    </label>
+                    <button type="button" className={btnSec} disabled={ocupado || !rastreio.trim()} onClick={rastreioNaShopify}
+                      title={`Troca o rastreio do envio do pedido ${t.order_number} na Shopify e a Shopify manda o e-mail de atualização para o cliente`}>
+                      Atualizar rastreio na Shopify
+                    </button>
+                  </div>
+                  <label className="mt-3 flex items-center gap-2 text-[13px] font-semibold">
+                    <input type="checkbox" checked={rastreioShopify} disabled={!rastreio.trim()} onChange={(e) => setRastreioShopify(e.target.checked)} />
+                    Ao finalizar, atualizar o rastreio no pedido {t.order_number} da Shopify e avisar o cliente por e-mail
+                  </label>
+                  {t.rastreio_shopify_em && <p className="m-0 mt-1 text-[12px] text-bom">✓ Rastreio já atualizado na Shopify em {new Date(t.rastreio_shopify_em).toLocaleString("pt-BR")}.</p>}
+                  <div className="mt-3">
                     <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={concluirManual}>
                       Marcar {solucao === "troca" ? "troca" : "reenvio"} como feito
                     </button>
