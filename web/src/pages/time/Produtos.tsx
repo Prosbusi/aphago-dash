@@ -7,14 +7,15 @@ import {
   CORES_PRODUTO, MARCAS, type Colecao, type Ideia, type Modelo, type Pessoa, type Produto,
 } from "../../lib/time";
 import { Card, Empty, ErrorBox, Loading, PageTitle } from "../../components/ui";
-import { GrokPainel } from "./Grok";
+import { CriacaoPainel } from "./Criacao";
+import { CampoTamanhos, LETRAS_COM_TAMANHO } from "./Tamanhos";
 import { CampoImagens, NaTela, Chip, Miniaturas, RecadoBox, Rotulo, Texto, btnPrim, btnSec, inputCls, type Recado } from "../../components/time";
 
 type Rascunho = {
   id?: string; marca: "AP" | "AB"; nome: string; descricao: string; imagens: string[];
-  modelos: string[]; cores: string[]; colecao_id: string; prazo: string;
+  modelos: string[]; cores: string[]; tamanhos: string[]; colecao_id: string; prazo: string;
 };
-export const produtoVazio = (): Rascunho => ({ marca: "AP", nome: "", descricao: "", imagens: [], modelos: [], cores: [], colecao_id: "", prazo: "" });
+export const produtoVazio = (): Rascunho => ({ marca: "AP", nome: "", descricao: "", imagens: [], modelos: [], cores: [], tamanhos: [], colecao_id: "", prazo: "" });
 
 export function Produtos() {
   const produtos = useTabela<Produto>("produtos_criacao", "created_at", false);
@@ -102,7 +103,7 @@ export function Produtos() {
               {lista.map((p) => (
                 <CartaoProduto key={p.id} p={p} modelos={modelos.data!} colecoes={colecoes.data!}
                   onTrocar={(patch) => produtos.trocar(p.id, patch)} onRecarregar={produtos.recarregar} setRecado={setRecado}
-                  onEditar={() => setForm({ id: p.id, marca: p.marca, nome: p.nome, descricao: p.descricao, imagens: p.imagens, modelos: p.modelos, cores: p.cores, colecao_id: p.colecao_id ?? "", prazo: p.prazo ?? "" })} />
+                  onEditar={() => setForm({ id: p.id, marca: p.marca, nome: p.nome, descricao: p.descricao, imagens: p.imagens, modelos: p.modelos, cores: p.cores, tamanhos: p.tamanhos ?? [], colecao_id: p.colecao_id ?? "", prazo: p.prazo ?? "" })} />
               ))}
             </div>
           )}
@@ -177,6 +178,7 @@ function CartaoProduto({ p, modelos, colecoes, onTrocar, onRecarregar, onEditar,
         <div className="flex flex-col gap-4 border-t border-soft px-5 py-4">
           {p.descricao && <Texto>{p.descricao}</Texto>}
           <Miniaturas caminhos={p.imagens} />
+          {(p.tamanhos ?? []).length > 0 && <p className="m-0 text-xs text-muted"><strong className="text-ink">Tamanhos:</strong> {p.tamanhos.join(" · ")}</p>}
           {p.cores.length > 0 && (
             <div className="flex flex-wrap gap-2 text-xs text-muted">
               {p.cores.map((c) => { const cor = CORES_PRODUTO.find((x) => x.key === c); return <span key={c} className="flex items-center gap-1"><span className="h-3 w-3 rounded-full border border-line" style={{ background: cor?.hex ?? "#ccc" }} />{cor?.nome ?? c}</span>; })}
@@ -220,7 +222,7 @@ function CartaoProduto({ p, modelos, colecoes, onTrocar, onRecarregar, onEditar,
               );
             })}
           </div>
-          {p.codigo && !p.cancelado && <GrokPainel p={p} setRecado={setRecado} onRecarregar={onRecarregar} />}
+          {p.codigo && !p.cancelado && <CriacaoPainel p={p} setRecado={setRecado} onRecarregar={onRecarregar} />}
           <div className="flex flex-wrap gap-2">
             <button type="button" className={btnSec} onClick={onEditar}>Editar</button>
             {!p.cancelado && (p.concluido_em
@@ -261,7 +263,7 @@ export function FormProduto({ inicial, modelos, colecoes, pessoas, ideia, onMode
     e.preventDefault();
     if (!f.nome.trim()) { setErro("Dê um nome ao produto."); return; }
     setSalvando(true); setErro(null);
-    const campos = { nome: f.nome.trim(), descricao: f.descricao, imagens: f.imagens, modelos: f.modelos, cores: f.cores, colecao_id: f.colecao_id || null, prazo: f.prazo || null };
+    const campos = { nome: f.nome.trim(), descricao: f.descricao, imagens: f.imagens, modelos: f.modelos, cores: f.cores, tamanhos: f.tamanhos, colecao_id: f.colecao_id || null, prazo: f.prazo || null };
     let id: string | undefined = f.id;
     if (f.id) {
       const { error } = await supabase.from("produtos_criacao").update(campos).eq("id", f.id);
@@ -324,6 +326,9 @@ export function FormProduto({ inicial, modelos, colecoes, pessoas, ideia, onMode
               )}
           </div>
         </div>
+        {(f.tamanhos.length > 0 || modelos.some((m) => f.modelos.includes(m.id) && m.letra && LETRAS_COM_TAMANHO.includes(m.letra))) && (
+          <CampoTamanhos valor={f.tamanhos} onChange={(v) => set("tamanhos", v)} />
+        )}
         <div className="flex flex-col gap-1.5 sm:col-span-2">
           <Rotulo>Cores</Rotulo>
           <div className="flex flex-wrap gap-2">
