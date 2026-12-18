@@ -6,12 +6,13 @@ import {
   NOME_SECAO, SECOES, acharColuna, chaveTexto, criarLancamento, lerArquivo, lerData, lerNumero, linhasManuais, mesData, nomeMes, somaMes,
   type Linha, type Loja, type Secao, type Tabela,
 } from "../../lib/financeiro";
+import { CARTOES, lerFaturaPdf } from "../../lib/faturaPdf";
 import { LOJAS } from "../../lib/store";
 import { LancamentoDialog, Numero, brl, type Rascunho } from "./comum";
 import { useFin } from "./Shell";
 
 type Status = "pendente" | "lancado" | "automatico" | "ignorado";
-type Mov = { id: number; conta: "conta" | "cartao"; dia: string; descricao: string; valor: number; status: Status; lancamento_id: string | null; nota: string | null; arquivo: string | null; store: Loja | null };
+type Mov = { id: number; conta: "conta" | "cartao"; dia: string; descricao: string; valor: number; status: Status; lancamento_id: string | null; nota: string | null; arquivo: string | null; store: Loja | null; cartao: string | null };
 type Regra = { id: number; padrao: string; acao: "automatico" | "ignorar" | "lancar"; secao: Secao | null; descricao: string | null; store: Loja | null; fornecedor: string | null; canal: string | null; auto: boolean };
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
@@ -38,7 +39,7 @@ export function FinConciliacao() {
       const ini = mesData(mes);
       const fim = mesData(somaMes(mes, 1));
       const [a, b] = await Promise.all([
-        supabase.from("fin_extrato").select("id,conta,dia,descricao,valor,status,lancamento_id,nota,arquivo,store").gte("dia", ini).lt("dia", fim).order("dia").order("id"),
+        supabase.from("fin_extrato").select("id,conta,dia,descricao,valor,status,lancamento_id,nota,arquivo,store,cartao").gte("dia", ini).lt("dia", fim).order("dia").order("id"),
         supabase.from("fin_regras").select("*").order("padrao"),
       ]);
       if (a.error) throw new Error(a.error.message);
@@ -57,7 +58,11 @@ export function FinConciliacao() {
           mudancas.push({ id: m.id, status: "ignorado" });
           continue;
         }
-        const r = regraDe(m, rs);
+        // cartão com seção fixa (2508: tudo em Gastos Extras na Abrasso) vale como uma regra que lança sozinha
+        const cart = m.cartao ? CARTOES[m.cartao] : undefined;
+        const r: Regra | undefined = cart?.secao
+          ? { id: 0, padrao: `cartão ${m.cartao}`, acao: "lancar", secao: cart.secao, descricao: null, store: cart.store ?? null, fornecedor: null, canal: null, auto: true }
+          : regraDe(m, rs);
         if (r && r.acao !== "lancar") {
           m.status = r.acao === "automatico" ? "automatico" : "ignorado";
           mudancas.push({ id: m.id, status: m.status });
@@ -79,7 +84,7 @@ export function FinConciliacao() {
           let id: string;
           try {
             id = await criarLancamento(m.dia.slice(0, 7), {
-              store: r.store ?? m.store ?? "aphago", secao: r.secao, descricao: r.descricao ?? limparDescricao(m.descricao), valor: m.valor, moeda: "BRL",
+              store: r.store ?? (m.cartao ? CARTOES[m.cartao]?.store : undefined) ?? m.store ?? "aphago", secao: r.secao, descricao: r.descricao ?? limparDescricao(m.descricao), valor: m.valor, moeda: "BRL",
               dia: Number(m.dia.slice(8, 10)), recorrente: false, nao_dedutivel: false, pagamento: m.conta, fornecedor: r.fornecedor, canal: r.canal,
               obs: `Extrato: ${m.descricao}`, origem: "extrato",
             });
@@ -116,7 +121,7 @@ export function FinConciliacao() {
 
   function abrirLancar(m: Mov) {
     const r = regraDe(m, regras);
-    const lojaPadrao: Loja = r?.store ?? m.store ?? (loja === "total" ? "aphago" : loja);
+    const lojaPadrao: Loja = r?.store ?? (m.cartao ? CARTOES[m.cartao]?.store : undefined) ?? m.store ?? (loja === "total" ? "aphago" : loja);
     setLancando({
       mov: m,
       rascunho: {
@@ -171,7 +176,7 @@ export function FinConciliacao() {
                       <div className="min-w-0 flex-1">
                         <div className="font-semibold">{m.descricao}</div>
                         <div className="text-xs text-muted">
-                          {m.conta === "cartao" ? "Cartão" : "Conta"}
+                          {m.conta === "cartao" ? (m.cartao ? `Cartão •••• ${m.cartao}` : "Cartão") : "Conta"}
                           {m.store && ` · ${LOJAS.find((l) => l.id === m.store)?.nome ?? m.store}`}
                           {r && ` · regra "${r.padrao}"${r.acao === "lancar" && r.secao ? ` → ${NOME_SECAO[r.secao]}` : ""}`}
                           {lig && ` · ${lig.descricao} (${NOME_SECAO[lig.secao]})`}
@@ -307,24 +312,71 @@ function Regras({ regras, onMudou }: { regras: Regra[]; onMudou: () => void }) {
   );
 }
 
+// Movimento já importado pelo CSV: grava o cartão e a loja que o PDF mostra. Cartão ignorado vira "ignorado" (e o lançamento
+// que o Pharol tinha criado sozinho é excluído); cartão de outra loja muda a loja do lançamento automático.
+async function completarCartao(rows: { chave: string; cartao: string | null }[]): Promise<number> {
+  let n = 0;
+  for (let i = 0; i < rows.length; i += 200) {
+    const parte = rows.slice(i, i + 200);
+    const { data } = await supabase.from("fin_extrato").select("id,chave,cartao,status,lancamento_id").in("chave", parte.map((r) => r.chave)).is("cartao", null);
+    for (const e of data ?? []) {
+      const c = parte.find((r) => r.chave === e.chave)?.cartao;
+      const cart = c ? CARTOES[c] : undefined;
+      if (!c) continue;
+      const mud: Record<string, unknown> = { cartao: c };
+      if (cart?.store) mud.store = cart.store;
+      if (cart?.ignorar && e.status !== "ignorado") {
+        mud.status = "ignorado";
+        mud.nota = `Cartão ${c} (${cart.nome}): fora das lojas`;
+        mud.lancamento_id = null;
+      }
+      if (e.lancamento_id) {
+        const { data: l } = await supabase.from("fin_lancamentos").select("id,origem,store").eq("id", e.lancamento_id).maybeSingle();
+        if (l?.origem === "extrato") {
+          if (cart?.ignorar) await supabase.from("fin_lancamentos").update({ excluido: true }).eq("id", l.id);
+          else if (cart?.store && l.store !== cart.store) await supabase.from("fin_lancamentos").update({ store: cart.store }).eq("id", l.id);
+        }
+      }
+      await supabase.from("fin_extrato").update(mud).eq("id", e.id);
+      n++;
+    }
+  }
+  return n;
+}
+
 function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }) {
   const [conta, setConta] = useState<"conta" | "cartao">("conta");
   const [lojaArq, setLojaArq] = useState<Loja>("aphago");
   const [arquivo, setArquivo] = useState("");
   const [tab, setTab] = useState<Tabela | null>(null);
   const [ofx, setOfx] = useState(false);
+  const [pdf, setPdf] = useState(false);
   const [cData, setCData] = useState(-1);
   const [cDesc, setCDesc] = useState(-1);
   const [cValor, setCValor] = useState(-1);
   const [saidaNegativa, setSaidaNegativa] = useState(true);
   const [estado, setEstado] = useState<{ tipo: "ok" | "erro"; texto: string } | null>(null);
   const [enviando, setEnviando] = useState(false);
+  const ano = Number(mes.slice(0, 4));
 
   async function abrir(f: File | undefined) {
     setEstado(null);
     setTab(null);
     if (!f) return;
     try {
+      if (f.name.toLowerCase().endsWith(".pdf")) {
+        // fatura do Nubank em PDF: já vem com data, cartão, descrição e valor (compras positivas)
+        const { linhas } = await lerFaturaPdf(f, ano);
+        setPdf(true);
+        setOfx(true);
+        setConta("cartao");
+        setArquivo(f.name);
+        setTab({ cabecalho: ["Data", "Cartão", "Descrição", "Valor"], linhas: linhas.map((l) => [l.dia, l.cartao ?? "", l.descricao, String(l.valor)]) });
+        setCData(0); setCDesc(2); setCValor(3);
+        setSaidaNegativa(false);
+        return;
+      }
+      setPdf(false);
       const t = await lerArquivo(f);
       const ehOfx = f.name.toLowerCase().endsWith(".ofx") || t.cabecalho.join("|") === "Data|Descrição|Valor|Id";
       setOfx(ehOfx);
@@ -340,10 +392,9 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
     }
   }
 
-  const ano = Number(mes.slice(0, 4));
   const lidos = useMemo(() => {
     if (!tab || cData < 0 || cDesc < 0 || cValor < 0) return [];
-    const out: { dia: string; descricao: string; valor: number }[] = [];
+    const out: { dia: string; descricao: string; valor: number; cartao: string | null }[] = [];
     for (const l of tab.linhas) {
       const dia = lerData(l[cData], ano);
       const v = lerNumero(l[cValor]);
@@ -352,10 +403,17 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       const saida = saidaNegativa ? v < 0 : v > 0;
       if (!saida) continue; // entradas (vendas, estornos, pagamento da fatura) não entram
       if (ehIof(descricao)) continue; // IOF não entra: o Nubank devolve, e o que sobra conta como bônus
-      out.push({ dia, descricao, valor: Math.abs(v) });
+      out.push({ dia, descricao, valor: Math.abs(v), cartao: pdf ? l[1] || null : null });
     }
     return out;
-  }, [tab, cData, cDesc, cValor, saidaNegativa, ano]);
+  }, [tab, cData, cDesc, cValor, saidaNegativa, ano, pdf]);
+
+  // total por cartão, para conferir com o app do Nubank antes de importar
+  const porCartao = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const l of lidos) m.set(l.cartao ?? "", (m.get(l.cartao ?? "") ?? 0) + l.valor);
+    return [...m.entries()].sort((a, b) => b[1] - a[1]);
+  }, [lidos]);
 
   async function importar() {
     setEnviando(true);
@@ -365,16 +423,29 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
         const base = `${conta}|${l.dia}|${norm(l.descricao)}|${l.valor.toFixed(2)}`;
         const n = (vistos.get(base) ?? 0) + 1;
         vistos.set(base, n);
-        return { conta, dia: l.dia, descricao: l.descricao, valor: Math.round(l.valor * 100) / 100, chave: chaveTexto(`${base}|${n}`), arquivo, store: lojaArq };
+        const cart = l.cartao ? CARTOES[l.cartao] : undefined;
+        return {
+          conta, dia: l.dia, descricao: l.descricao, valor: Math.round(l.valor * 100) / 100, chave: chaveTexto(`${base}|${n}`), arquivo,
+          store: cart?.store ?? lojaArq, cartao: l.cartao,
+          // todas as linhas com as mesmas colunas (o envio em lote não preenche o padrão do banco)
+          status: cart?.ignorar ? "ignorado" : "pendente", nota: cart?.ignorar ? `Cartão ${l.cartao} (${cart.nome}): fora das lojas` : null,
+        };
       });
       let novos = 0;
+      const inseridos = new Set<string>();
       for (let i = 0; i < rows.length; i += 500) {
-        const { data, error } = await supabase.from("fin_extrato").upsert(rows.slice(i, i + 500), { onConflict: "chave", ignoreDuplicates: true }).select("id");
+        const { data, error } = await supabase.from("fin_extrato").upsert(rows.slice(i, i + 500), { onConflict: "chave", ignoreDuplicates: true }).select("id,chave");
         if (error) throw new Error(error.message);
         novos += data?.length ?? 0;
+        for (const d of data ?? []) inseridos.add(d.chave);
       }
+      // movimentos que já vieram por CSV (sem cartão): o PDF completa o cartão e corrige a loja
+      const corrigidos = await completarCartao(rows.filter((r) => r.cartao && !inseridos.has(r.chave)));
       const meses = [...new Set(rows.map((r) => r.dia.slice(0, 7)))].sort();
-      setEstado({ tipo: "ok", texto: `${novos} movimentos novos (${rows.length - novos} já estavam importados). Meses no arquivo: ${meses.map(nomeMes).join(", ")}.` });
+      setEstado({
+        tipo: "ok",
+        texto: `${novos} movimentos novos (${rows.length - novos} já estavam importados${corrigidos ? `; ${corrigidos} ganharam o cartão e a loja certa` : ""}). Meses no arquivo: ${meses.map(nomeMes).join(", ")}.`,
+      });
       setTab(null);
       onImportado();
     } catch (e) {
@@ -388,7 +459,8 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
   return (
     <Card title="Importar extrato ou fatura">
       <p className="mb-3 mt-1 text-sm text-muted">
-        Suba o extrato da conta ou a fatura do cartão (.ofx, .csv ou .xlsx). O Pharol guarda só as saídas, marca o que já foi lançado (mesmo valor no mês), o que já entra no automático
+        Suba o extrato da conta ou a fatura do cartão (.pdf do Nubank, .ofx, .csv ou .xlsx). No PDF da fatura, cada compra vem com o final do cartão, e o Pharol põe na loja certa sozinho
+        ({Object.entries(CARTOES).filter(([, c]) => !c.ignorar).map(([k, c]) => `${k} → ${LOJAS.find((l) => l.id === c.store)?.nome}`).join(", ")}; os demais cartões são ignorados); no CSV, vale a loja escolhida. O Pharol guarda só as saídas, marca o que já foi lançado (mesmo valor no mês), o que já entra no automático
         (Meta, Google, Reserva INK…) e mostra o que falta lançar. Importar o mesmo arquivo de novo não duplica.
       </p>
       <div className="flex flex-wrap items-center gap-2">
@@ -401,7 +473,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
         <select value={lojaArq} onChange={(e) => setLojaArq(e.target.value as Loja)} className={sel} aria-label="Loja dos gastos deste arquivo">
           {LOJAS.map((l) => <option key={l.id} value={l.id}>Gastos da {l.nome}</option>)}
         </select>
-        <input type="file" accept=".ofx,.csv,.txt,.xlsx" onChange={(e) => abrir(e.target.files?.[0])} className="text-sm" />
+        <input type="file" accept=".pdf,.ofx,.csv,.txt,.xlsx" onChange={(e) => abrir(e.target.files?.[0])} className="text-sm" />
       </div>
       {tab && (
         <div className="mt-4 rounded-xl border border-line p-3">
@@ -425,6 +497,24 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
               </label>
             </div>
           )}
+          {pdf && (
+            <div className="mt-1">
+              <p className="m-0 text-[13px] font-semibold">Total por cartão (confira com o app do Nubank)</p>
+              <ul className="m-0 mt-1 list-none p-0 text-xs">
+                {porCartao.map(([c, v]) => {
+                  const cart = c ? CARTOES[c] : undefined;
+                  const destino = !c ? `sem cartão → ${LOJAS.find((l) => l.id === lojaArq)?.nome} (ou a regra)` : !cart ? "cartão novo → fica para você decidir" : cart.ignorar ? "ignorado" : LOJAS.find((l) => l.id === cart.store)?.nome;
+                  return (
+                    <li key={c} className="flex gap-3 border-b border-line py-1">
+                      <span className="w-40">{c ? `•••• ${c}${cart ? ` · ${cart.nome}` : ""}` : "Sem cartão"}</span>
+                      <span className="flex-1 text-muted">{destino}</span>
+                      <span className="font-semibold">{brl(v)}</span>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
           <ul className="m-0 mt-3 list-none p-0 text-xs">
             {lidos.slice(0, 6).map((l, i) => (
               <li key={i} className="flex gap-3 border-b border-line py-1"><span className="w-20">{l.dia.split("-").reverse().join("/")}</span><span className="flex-1 truncate">{l.descricao}</span><span className="font-semibold">{brl(l.valor)}</span></li>
@@ -434,7 +524,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
             <button type="button" disabled={!lidos.length || enviando} onClick={importar} className="min-h-10 rounded-xl bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50">
               {enviando ? "Importando…" : `Importar ${lidos.length} saídas (${brl(lidos.reduce((a, l) => a + l.valor, 0))})`}
             </button>
-            <span className="text-xs text-muted">{tab.linhas.length} linhas no arquivo; entradas ficam de fora.</span>
+            <span className="text-xs text-muted">{tab.linhas.length} linhas no arquivo; entradas e IOF ficam de fora.</span>
           </div>
         </div>
       )}
