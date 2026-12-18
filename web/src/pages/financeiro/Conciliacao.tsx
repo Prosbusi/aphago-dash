@@ -3,7 +3,7 @@ import { Card, Empty, ErrorBox, Loading } from "../../components/ui";
 import { ddmm } from "../../lib/format";
 import { supabase } from "../../lib/supabase";
 import {
-  NOME_SECAO, SECOES, acharColuna, chaveTexto, lerArquivo, lerData, lerNumero, linhasManuais, mesData, nomeMes, somaMes,
+  NOME_SECAO, SECOES, acharColuna, chaveTexto, criarLancamento, lerArquivo, lerData, lerNumero, linhasManuais, mesData, nomeMes, somaMes,
   type Linha, type Loja, type Secao, type Tabela,
 } from "../../lib/financeiro";
 import { LOJAS } from "../../lib/store";
@@ -11,11 +11,14 @@ import { LancamentoDialog, Numero, brl, type Rascunho } from "./comum";
 import { useFin } from "./Shell";
 
 type Status = "pendente" | "lancado" | "automatico" | "ignorado";
-type Mov = { id: number; conta: "conta" | "cartao"; dia: string; descricao: string; valor: number; status: Status; lancamento_id: string | null; nota: string | null; arquivo: string | null };
-type Regra = { id: number; padrao: string; acao: "automatico" | "ignorar" | "lancar"; secao: Secao | null; descricao: string | null; store: Loja | null; fornecedor: string | null; canal: string | null };
+type Mov = { id: number; conta: "conta" | "cartao"; dia: string; descricao: string; valor: number; status: Status; lancamento_id: string | null; nota: string | null; arquivo: string | null; store: Loja | null };
+type Regra = { id: number; padrao: string; acao: "automatico" | "ignorar" | "lancar"; secao: Secao | null; descricao: string | null; store: Loja | null; fornecedor: string | null; canal: string | null; auto: boolean };
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
-const regraDe = (m: Mov, regras: Regra[]) => regras.find((r) => norm(m.descricao).includes(norm(r.padrao)));
+// IOF fica fora das regras (o "IOF de Shopify" não é a Shopify); o texto mais longo vence ("GOOGLE CLOUD" antes de "GOOGLE")
+const ehIof = (desc: string) => /^IOF\b/.test(norm(desc));
+const regraDe = (m: { descricao: string }, regras: Regra[]) =>
+  ehIof(m.descricao) ? undefined : [...regras].sort((a, b) => b.padrao.length - a.padrao.length).find((r) => norm(m.descricao).includes(norm(r.padrao)));
 const NOME_STATUS: Record<Status, string> = { pendente: "Não lançados", lancado: "Lançados", automatico: "No automático", ignorado: "Ignorados" };
 
 export function FinConciliacao() {
@@ -35,7 +38,7 @@ export function FinConciliacao() {
       const ini = mesData(mes);
       const fim = mesData(somaMes(mes, 1));
       const [a, b] = await Promise.all([
-        supabase.from("fin_extrato").select("id,conta,dia,descricao,valor,status,lancamento_id,nota,arquivo").gte("dia", ini).lt("dia", fim).order("dia").order("id"),
+        supabase.from("fin_extrato").select("id,conta,dia,descricao,valor,status,lancamento_id,nota,arquivo,store").gte("dia", ini).lt("dia", fim).order("dia").order("id"),
         supabase.from("fin_regras").select("*").order("padrao"),
       ]);
       if (a.error) throw new Error(a.error.message);
@@ -46,6 +49,7 @@ export function FinConciliacao() {
       const manuais = linhasManuais(lancs, mes, usd).filter((l) => l.lanc);
       const usados = new Set(ms.filter((m) => m.lancamento_id).map((m) => m.lancamento_id));
       const mudancas: { id: number; status: Status; lancamento_id?: string | null }[] = [];
+      let criou = false;
       for (const m of ms) {
         if (m.status !== "pendente") continue;
         const r = regraDe(m, rs);
@@ -60,9 +64,32 @@ export function FinConciliacao() {
           m.status = "lancado";
           m.lancamento_id = par.lanc!.id;
           mudancas.push({ id: m.id, status: "lancado", lancamento_id: par.lanc!.id });
+          continue;
+        }
+        // regra que lança sozinha: vira lançamento na loja da regra ou, sem ela, na loja do arquivo
+        if (r?.acao === "lancar" && r.auto && r.secao) {
+          // reserva o movimento antes de lançar: duas cargas da tela ao mesmo tempo não lançam duas vezes
+          const { data: pego } = await supabase.from("fin_extrato").update({ status: "lancado" }).eq("id", m.id).eq("status", "pendente").select("id");
+          if (!pego?.length) continue;
+          let id: string;
+          try {
+            id = await criarLancamento(m.dia.slice(0, 7), {
+              store: r.store ?? m.store ?? "aphago", secao: r.secao, descricao: r.descricao ?? limparDescricao(m.descricao), valor: m.valor, moeda: "BRL",
+              dia: Number(m.dia.slice(8, 10)), recorrente: false, nao_dedutivel: false, pagamento: m.conta, fornecedor: r.fornecedor, canal: r.canal,
+              obs: `Extrato: ${m.descricao}`, origem: "extrato",
+            });
+          } catch (e) {
+            await supabase.from("fin_extrato").update({ status: "pendente" }).eq("id", m.id);
+            throw e;
+          }
+          m.status = "lancado";
+          m.lancamento_id = id;
+          mudancas.push({ id: m.id, status: "lancado", lancamento_id: id });
+          criou = true;
         }
       }
       for (const c of mudancas) await supabase.from("fin_extrato").update({ status: c.status, lancamento_id: c.lancamento_id ?? null }).eq("id", c.id);
+      if (criou) recarregar();
       if (!vivo) return;
       setMovs(ms);
       setRegras(rs);
@@ -84,7 +111,7 @@ export function FinConciliacao() {
 
   function abrirLancar(m: Mov) {
     const r = regraDe(m, regras);
-    const lojaPadrao: Loja = r?.store ?? (loja === "total" ? "aphago" : loja);
+    const lojaPadrao: Loja = r?.store ?? m.store ?? (loja === "total" ? "aphago" : loja);
     setLancando({
       mov: m,
       rascunho: {
@@ -140,6 +167,7 @@ export function FinConciliacao() {
                         <div className="font-semibold">{m.descricao}</div>
                         <div className="text-xs text-muted">
                           {m.conta === "cartao" ? "Cartão" : "Conta"}
+                          {m.store && ` · ${LOJAS.find((l) => l.id === m.store)?.nome ?? m.store}`}
                           {r && ` · regra "${r.padrao}"${r.acao === "lancar" && r.secao ? ` → ${NOME_SECAO[r.secao]}` : ""}`}
                           {lig && ` · ${lig.descricao} (${NOME_SECAO[lig.secao]})`}
                         </div>
@@ -218,11 +246,12 @@ function Regras({ regras, onMudou }: { regras: Regra[]; onMudou: () => void }) {
   const [secao, setSecao] = useState<Secao>("apps_shopify");
   const [descricao, setDescricao] = useState("");
   const [store, setStore] = useState<Loja | "">("");
+  const [auto, setAuto] = useState(true);
   const sel = "min-h-9 rounded-lg border border-line bg-white px-2 text-sm";
 
   async function salvar() {
     if (padrao.trim().length < 2) return;
-    await supabase.from("fin_regras").insert({ padrao: padrao.trim(), acao, secao: acao === "lancar" ? secao : null, descricao: descricao.trim() || null, store: store || null });
+    await supabase.from("fin_regras").insert({ padrao: padrao.trim(), acao, secao: acao === "lancar" ? secao : null, descricao: descricao.trim() || null, store: store || null, auto: acao === "lancar" && auto });
     setPadrao(""); setDescricao("");
     onMudou();
   }
@@ -236,13 +265,13 @@ function Regras({ regras, onMudou }: { regras: Regra[]; onMudou: () => void }) {
     <details className="rounded-[18px] border border-line bg-white px-6 py-4">
       <summary className="cursor-pointer text-[15px] font-bold">Regras do extrato ({regras.length})</summary>
       <p className="mb-3 mt-2 text-sm text-muted">
-        Quando a descrição do movimento contém o texto, a regra decide: <strong>automático</strong> (já contado pelo Pharol, como Meta e Reserva INK), <strong>ignorar</strong> (não é gasto da loja) ou <strong>lançar</strong> (sugere a seção e a descrição na hora de lançar).
+        Quando a descrição do movimento contém o texto, a regra decide: <strong>automático</strong> (já contado pelo Pharol, como Meta e Reserva INK), <strong>ignorar</strong> (não é gasto da loja) ou <strong>lançar</strong> (com "lança sozinho", vira lançamento assim que o extrato é importado; sem, só sugere a seção e a descrição quando você clica em Lançar).
       </p>
       <ul className="m-0 list-none divide-y divide-line p-0">
         {regras.map((r) => (
           <li key={r.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
             <code className="rounded bg-soft px-1.5 py-0.5 text-[12.5px]">{r.padrao}</code>
-            <span className="text-muted">→ {r.acao === "automatico" ? "automático" : r.acao === "ignorar" ? "ignorar" : `lançar em ${r.secao ? NOME_SECAO[r.secao] : "—"}`}{r.descricao ? ` · ${r.descricao}` : ""}{r.fornecedor ? ` · ${r.fornecedor}` : ""}</span>
+            <span className="text-muted">→ {r.acao === "automatico" ? "automático" : r.acao === "ignorar" ? "ignorar" : `${r.auto ? "lança sozinho" : "lançar"} em ${r.secao ? NOME_SECAO[r.secao] : "—"}`}{r.descricao ? ` · ${r.descricao}` : ""}{r.store ? ` · ${LOJAS.find((l) => l.id === r.store)?.nome ?? r.store}` : ""}{r.fornecedor ? ` · ${r.fornecedor}` : ""}</span>
             <button type="button" onClick={() => apagar(r)} className="ml-auto rounded-lg px-2 py-1 text-xs font-semibold text-ruim hover:bg-[#FBECEA]">Apagar</button>
           </li>
         ))}
@@ -260,10 +289,11 @@ function Regras({ regras, onMudou }: { regras: Regra[]; onMudou: () => void }) {
               {SECOES.map((s) => <option key={s} value={s}>{NOME_SECAO[s]}</option>)}
             </select>
             <select value={store} onChange={(e) => setStore(e.target.value as Loja | "")} className={sel} aria-label="Loja">
-              <option value="">Loja da tela</option>
+              <option value="">Loja do arquivo</option>
               {LOJAS.map((l) => <option key={l.id} value={l.id}>{l.nome}</option>)}
             </select>
             <input value={descricao} onChange={(e) => setDescricao(e.target.value)} placeholder="Descrição no lançamento" aria-label="Descrição" className={sel} />
+            <label className="flex min-h-9 items-center gap-1.5 text-sm"><input type="checkbox" checked={auto} onChange={(e) => setAuto(e.target.checked)} /> Lança sozinho</label>
           </>
         )}
         <button type="button" onClick={salvar} className="min-h-9 rounded-lg bg-ink px-3 text-sm font-semibold text-white">Adicionar regra</button>
@@ -274,6 +304,7 @@ function Regras({ regras, onMudou }: { regras: Regra[]; onMudou: () => void }) {
 
 function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }) {
   const [conta, setConta] = useState<"conta" | "cartao">("conta");
+  const [lojaArq, setLojaArq] = useState<Loja>("aphago");
   const [arquivo, setArquivo] = useState("");
   const [tab, setTab] = useState<Tabela | null>(null);
   const [ofx, setOfx] = useState(false);
@@ -308,6 +339,15 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
   const lidos = useMemo(() => {
     if (!tab || cData < 0 || cDesc < 0 || cValor < 0) return [];
     const out: { dia: string; descricao: string; valor: number }[] = [];
+    // IOF devolvido: a fatura do Nubank traz "IOF de X" e, no mesmo dia, "IOF de volta de X" negativo; os dois se anulam
+    const devolvidos = new Map<string, number>();
+    for (const l of tab.linhas) {
+      const d = (l[cDesc] ?? "").trim();
+      const v = lerNumero(l[cValor]);
+      if (v == null || !/^IOF DE VOLTA/.test(norm(d))) continue;
+      const k = `${lerData(l[cData], ano)}|${Math.abs(v).toFixed(2)}`;
+      devolvidos.set(k, (devolvidos.get(k) ?? 0) + 1);
+    }
     for (const l of tab.linhas) {
       const dia = lerData(l[cData], ano);
       const v = lerNumero(l[cValor]);
@@ -315,6 +355,11 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       if (!dia || v == null || !descricao || v === 0) continue;
       const saida = saidaNegativa ? v < 0 : v > 0;
       if (!saida) continue; // entradas (vendas, estornos, pagamento da fatura) não entram
+      if (ehIof(descricao)) {
+        const k = `${dia}|${Math.abs(v).toFixed(2)}`;
+        const n = devolvidos.get(k) ?? 0;
+        if (n > 0) { devolvidos.set(k, n - 1); continue; }
+      }
       out.push({ dia, descricao, valor: Math.abs(v) });
     }
     return out;
@@ -328,7 +373,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
         const base = `${conta}|${l.dia}|${norm(l.descricao)}|${l.valor.toFixed(2)}`;
         const n = (vistos.get(base) ?? 0) + 1;
         vistos.set(base, n);
-        return { conta, dia: l.dia, descricao: l.descricao, valor: Math.round(l.valor * 100) / 100, chave: chaveTexto(`${base}|${n}`), arquivo };
+        return { conta, dia: l.dia, descricao: l.descricao, valor: Math.round(l.valor * 100) / 100, chave: chaveTexto(`${base}|${n}`), arquivo, store: lojaArq };
       });
       let novos = 0;
       for (let i = 0; i < rows.length; i += 500) {
@@ -361,6 +406,9 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
               className={`min-h-8 rounded-[7px] px-3 text-[13px] font-semibold ${conta === k ? "bg-ink text-white" : "text-body hover:bg-soft"}`}>{t}</button>
           ))}
         </div>
+        <select value={lojaArq} onChange={(e) => setLojaArq(e.target.value as Loja)} className={sel} aria-label="Loja dos gastos deste arquivo">
+          {LOJAS.map((l) => <option key={l.id} value={l.id}>Gastos da {l.nome}</option>)}
+        </select>
         <input type="file" accept=".ofx,.csv,.txt,.xlsx" onChange={(e) => abrir(e.target.files?.[0])} className="text-sm" />
       </div>
       {tab && (
