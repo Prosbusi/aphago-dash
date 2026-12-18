@@ -98,10 +98,10 @@ export function FinGeral() {
 // Reserva INK e 3Print vêm da planilha (aba Frete); Youdraw é lançado à mão (frete médio × pedidos);
 // Cramos (canecas) vem do cartão 7326, que só paga o transporte das canecas (fatura em PDF na Conciliação).
 const FORN_FRETE: { nome: string; origem: string }[] = [
-  { nome: "Reserva INK", origem: "planilha da Reserva INK (aba Frete), só pedidos processados" },
-  { nome: "3Print", origem: "planilha da 3Print (aba Frete)" },
+  { nome: "Reserva INK", origem: "planilha da Reserva INK (aba Frete), só pedidos processados, ou lançamento manual" },
+  { nome: "3Print", origem: "planilha da 3Print (aba Frete: custo total − produto) ou lançamento manual" },
   { nome: "Youdraw", origem: "lançamento manual: frete médio do período × pedidos" },
-  { nome: "Cramos", origem: "cartão 7326 (fatura em PDF na Conciliação) e recargas da Frenet" },
+  { nome: "Cramos", origem: "cartão 7326 (fatura em PDF na Conciliação), recargas da Frenet ou lançamento manual" },
 ];
 
 function ResumoFrete({ onLancar }: { onLancar: (r: Rascunho) => void }) {
@@ -154,14 +154,17 @@ function ResumoFrete({ onLancar }: { onLancar: (r: Rascunho) => void }) {
                   <td className="px-2 py-2 text-right">{v.pago ? brl(v.pago) : <span className="text-muted">—</span>}</td>
                   <td className={`px-2 py-2 text-right font-bold ${!v.pago ? "text-muted" : dif < 0 ? "text-ruim" : "text-bom"}`}>{v.pago ? brl(dif) : "falta o pago"}</td>
                   <td className="px-2 py-2 text-right">
-                    {f.nome === "Reserva INK" || f.nome === "3Print" ? (
-                      <Link to="/financeiro/frete" className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto no-underline hover:bg-soft">Subir planilha</Link>
-                    ) : f.nome === "Youdraw" ? (
-                      <button type="button" onClick={() => onLancar({ secao: "frete", fornecedor: "Youdraw", descricao: `Frete Youdraw${v.pedidos ? ` (${v.pedidos} pedidos × frete médio)` : ""}` })}
+                    <div className="flex flex-wrap justify-end gap-1">
+                      {(f.nome === "Reserva INK" || f.nome === "3Print") && (
+                        <Link to="/financeiro/frete" className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto no-underline hover:bg-soft">Subir planilha</Link>
+                      )}
+                      {f.nome === "Cramos" && (
+                        <Link to="/financeiro/conciliacao" className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto no-underline hover:bg-soft">Subir fatura</Link>
+                      )}
+                      <button type="button"
+                        onClick={() => onLancar({ secao: "frete", fornecedor: f.nome, descricao: `Frete ${f.nome}${f.nome === "Youdraw" && v.pedidos ? ` (${v.pedidos} pedidos × frete médio)` : ""}` })}
                         className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto hover:bg-soft">Lançar frete</button>
-                    ) : (
-                      <Link to="/financeiro/conciliacao" className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto no-underline hover:bg-soft">Subir fatura</Link>
-                    )}
+                    </div>
                   </td>
                 </tr>
               );
