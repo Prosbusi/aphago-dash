@@ -15,7 +15,7 @@ type Mov = { id: number; conta: "conta" | "cartao"; dia: string; descricao: stri
 type Regra = { id: number; padrao: string; acao: "automatico" | "ignorar" | "lancar"; secao: Secao | null; descricao: string | null; store: Loja | null; fornecedor: string | null; canal: string | null; auto: boolean };
 
 const norm = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/\s+/g, " ").trim();
-// IOF fica fora das regras (o "IOF de Shopify" não é a Shopify); o texto mais longo vence ("GOOGLE CLOUD" antes de "GOOGLE")
+// IOF é sempre ignorado (decisão do Leandro: o Nubank devolve e o resto conta como bônus); fica fora das regras (o "IOF de Shopify" não é a Shopify); o texto mais longo vence ("GOOGLE CLOUD" antes de "GOOGLE")
 const ehIof = (desc: string) => /^IOF\b/.test(norm(desc));
 const regraDe = (m: { descricao: string }, regras: Regra[]) =>
   ehIof(m.descricao) ? undefined : [...regras].sort((a, b) => b.padrao.length - a.padrao.length).find((r) => norm(m.descricao).includes(norm(r.padrao)));
@@ -52,6 +52,11 @@ export function FinConciliacao() {
       let criou = false;
       for (const m of ms) {
         if (m.status !== "pendente") continue;
+        if (ehIof(m.descricao)) {
+          m.status = "ignorado";
+          mudancas.push({ id: m.id, status: "ignorado" });
+          continue;
+        }
         const r = regraDe(m, rs);
         if (r && r.acao !== "lancar") {
           m.status = r.acao === "automatico" ? "automatico" : "ignorado";
@@ -339,15 +344,6 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
   const lidos = useMemo(() => {
     if (!tab || cData < 0 || cDesc < 0 || cValor < 0) return [];
     const out: { dia: string; descricao: string; valor: number }[] = [];
-    // IOF devolvido: a fatura do Nubank traz "IOF de X" e, no mesmo dia, "IOF de volta de X" negativo; os dois se anulam
-    const devolvidos = new Map<string, number>();
-    for (const l of tab.linhas) {
-      const d = (l[cDesc] ?? "").trim();
-      const v = lerNumero(l[cValor]);
-      if (v == null || !/^IOF DE VOLTA/.test(norm(d))) continue;
-      const k = `${lerData(l[cData], ano)}|${Math.abs(v).toFixed(2)}`;
-      devolvidos.set(k, (devolvidos.get(k) ?? 0) + 1);
-    }
     for (const l of tab.linhas) {
       const dia = lerData(l[cData], ano);
       const v = lerNumero(l[cValor]);
@@ -355,11 +351,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       if (!dia || v == null || !descricao || v === 0) continue;
       const saida = saidaNegativa ? v < 0 : v > 0;
       if (!saida) continue; // entradas (vendas, estornos, pagamento da fatura) não entram
-      if (ehIof(descricao)) {
-        const k = `${dia}|${Math.abs(v).toFixed(2)}`;
-        const n = devolvidos.get(k) ?? 0;
-        if (n > 0) { devolvidos.set(k, n - 1); continue; }
-      }
+      if (ehIof(descricao)) continue; // IOF não entra: o Nubank devolve, e o que sobra conta como bônus
       out.push({ dia, descricao, valor: Math.abs(v) });
     }
     return out;
