@@ -61,7 +61,7 @@ export function FinConciliacao() {
         // cartão com seção fixa (2508: tudo em Gastos Extras na Abrasso) vale como uma regra que lança sozinha
         const cart = m.cartao ? CARTOES[m.cartao] : undefined;
         const r: Regra | undefined = cart?.secao
-          ? { id: 0, padrao: `cartão ${m.cartao}`, acao: "lancar", secao: cart.secao, descricao: null, store: cart.store ?? null, fornecedor: null, canal: null, auto: true }
+          ? { id: 0, padrao: `cartão ${m.cartao}`, acao: "lancar", secao: cart.secao, descricao: cart.descricao ?? null, store: cart.store ?? null, fornecedor: cart.fornecedor ?? null, canal: null, auto: true }
           : regraDe(m, rs);
         if (r && r.acao !== "lancar") {
           m.status = r.acao === "automatico" ? "automatico" : "ignorado";
