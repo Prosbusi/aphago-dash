@@ -117,6 +117,8 @@ export function FinFrete() {
 }
 
 const MAPA_KEY = "pharol:fin:mapa-frete:";
+const STATUS_FORA = /cancel|aguardando|reembols|recusad/i;
+const chaveForn = (s: string) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[^a-z0-9]/g, "");
 
 function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }) {
   const [fornecedor, setFornecedor] = useState("Reserva INK");
@@ -125,6 +127,8 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
   const [cPedido, setCPedido] = useState(-1);
   const [cValor, setCValor] = useState(-1);
   const [cData, setCData] = useState(-1);
+  // 3Print: a planilha traz o custo total do pedido (produto + frete); o frete é esse total menos o custo do produto no Pharol
+  const [menosProduto, setMenosProduto] = useState(false);
   const [estado, setEstado] = useState<{ tipo: "ok" | "erro" | "info"; texto: string } | null>(null);
   const [enviando, setEnviando] = useState(false);
 
@@ -145,18 +149,24 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       setCPedido(idx(salvo?.p, [/pedido.*(loja|shopify|cliente|externo)/, /^pedido$/, /n.? ?(do )?pedido/, /order/, /pedido/, /^#$/]));
       setCValor(idx(salvo?.v, [/frete/, /envio/, /shipping/, /entrega/]));
       setCData(idx(salvo?.d, [/data/, /^dia/, /date/, /criado/]));
+      const temFrete = acharColuna(t.cabecalho, [/frete/, /envio/, /shipping/, /entrega/]) >= 0;
+      setMenosProduto(!temFrete);
+      if (!temFrete && !salvo?.v) setCValor(acharColuna(t.cabecalho, [/^custo/, /custo/]));
     } catch (e) {
       setEstado({ tipo: "erro", texto: e instanceof Error ? e.message : String(e) });
     }
   }
 
   // Reserva INK: só entra pedido com Processamento = "Processado" (fica de fora pendente, troca e reembolsado)
+  // 3Print: coluna "status"; pedido cancelado ou aguardando aprovação não teve frete
+  const cStatus = tab ? tab.cabecalho.findIndex((c) => /^status$/i.test(c.trim())) : -1;
   const cProc = tab ? tab.cabecalho.findIndex((c) => /^processamento$/i.test(c.normalize("NFD").replace(/[̀-ͯ]/g, "").trim())) : -1;
   const linhasLidas = useMemo(() => {
     if (!tab || cPedido < 0 || cValor < 0) return [];
     const porPedido = new Map<string, { pedido: string; valor: number; data: string | null }>();
     for (const l of tab.linhas) {
       if (cProc >= 0 && (l[cProc] ?? "").trim().toLowerCase() !== "processado") continue;
+      if (cStatus >= 0 && STATUS_FORA.test(l[cStatus] ?? "")) continue;
       const pedido = normPedido(l[cPedido] ?? "");
       const valor = lerNumero(l[cValor]);
       if (!pedido || valor == null) continue;
@@ -166,8 +176,10 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       else porPedido.set(pedido, { pedido, valor: Math.abs(valor), data });
     }
     return [...porPedido.values()];
-  }, [tab, cPedido, cValor, cData, cProc]);
-  const foraProc = tab && cProc >= 0 ? tab.linhas.filter((l) => (l[cProc] ?? "").trim().toLowerCase() !== "processado").length : 0;
+  }, [tab, cPedido, cValor, cData, cProc, cStatus]);
+  const foraProc = tab
+    ? tab.linhas.filter((l) => (cProc >= 0 && (l[cProc] ?? "").trim().toLowerCase() !== "processado") || (cStatus >= 0 && STATUS_FORA.test(l[cStatus] ?? ""))).length
+    : 0;
 
   async function importar() {
     if (!linhasLidas.length) return;
@@ -182,13 +194,32 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
         if (error) throw new Error(error.message);
         for (const r of (data ?? []) as { pedido: string; store: string; order_id: string; dia: string }[]) achados.set(r.pedido, r);
       }
-      const rows = linhasLidas.map((l) => {
+      // custo do produto deste fornecedor em cada pedido (o mesmo do Pharol), para tirar do total da planilha
+      const produto = new Map<string, number>();
+      if (menosProduto) {
+        setEstado({ tipo: "info", texto: "Descontando o custo dos produtos…" });
+        const ids = [...new Set([...achados.values()].map((a) => a.order_id))];
+        const alvo = chaveForn(fornecedor);
+        for (let i = 0; i < ids.length; i += 200) {
+          const { data, error } = await supabase.from("fin_pedido_fornecedor").select("order_id,vendor,custo").in("order_id", ids.slice(i, i + 200));
+          if (error) throw new Error(error.message);
+          for (const r of data ?? []) if (chaveForn(r.vendor) === alvo) produto.set(r.order_id, (produto.get(r.order_id) ?? 0) + Number(r.custo));
+        }
+      }
+      let semProduto = 0;
+      const rows = linhasLidas.flatMap((l) => {
         const a = achados.get(l.pedido);
-        return {
+        let valor = l.valor;
+        if (menosProduto) {
+          const p = a ? produto.get(a.order_id) : undefined;
+          if (p == null) { semProduto++; return []; }
+          valor = Math.max(0, l.valor - p);
+        }
+        return [{
           fornecedor, pedido: l.pedido, store: a?.store ?? null, order_id: a?.order_id ?? null,
-          dia: a?.dia ?? l.data ?? mesData(mes), valor: Math.round(l.valor * 100) / 100, origem: "planilha", arquivo,
+          dia: a?.dia ?? l.data ?? mesData(mes), valor: Math.round(valor * 100) / 100, origem: "planilha", arquivo,
           importado_em: new Date().toISOString(),
-        };
+        }];
       });
       for (let i = 0; i < rows.length; i += 500) {
         const { error } = await supabase.from("fin_fretes_pagos").upsert(rows.slice(i, i + 500), { onConflict: "fornecedor,pedido" });
@@ -199,7 +230,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       const meses = [...new Set(rows.map((r) => r.dia.slice(0, 7)))].sort();
       setEstado({
         tipo: "ok",
-        texto: `${rows.length} pedidos importados (${brl(total)}) da ${fornecedor}. ${fora ? `${fora} não foram achados no Pharol. ` : ""}Meses: ${meses.map(nomeMes).join(", ")}. Importar de novo o mesmo pedido só atualiza o valor.`,
+        texto: `${rows.length} pedidos importados (${brl(total)} de frete) da ${fornecedor}. ${fora ? `${fora} não foram achados no Pharol. ` : ""}${semProduto ? `${semProduto} ficaram de fora por não terem produto da ${fornecedor} no Pharol (pedido não achado ou de outra loja). ` : ""}Meses: ${meses.map(nomeMes).join(", ")}. Importar de novo o mesmo pedido só atualiza o valor.`,
       });
       setTab(null);
       onImportado();
@@ -235,7 +266,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       {tab && (
         <div className="mt-4 rounded-xl border border-line p-3">
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-            {([["Nº do pedido", cPedido, setCPedido], ["Valor do frete", cValor, setCValor], ["Data (opcional)", cData, setCData]] as const).map(([t, v, setV]) => (
+            {([["Nº do pedido", cPedido, setCPedido], [menosProduto ? "Custo total (produto + frete)" : "Valor do frete", cValor, setCValor], ["Data (opcional)", cData, setCData]] as const).map(([t, v, setV]) => (
               <label key={t} className="flex flex-col gap-1 text-[13px] font-semibold">
                 {t}
                 <select value={v} onChange={(e) => setV(Number(e.target.value))} className={sel}>
@@ -245,6 +276,10 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
               </label>
             ))}
           </div>
+          <label className="mt-3 flex items-start gap-2 text-[13px]">
+            <input type="checkbox" checked={menosProduto} onChange={(e) => setMenosProduto(e.target.checked)} className="mt-0.5" />
+            <span>A coluna traz produto + frete (como a 3Print): o frete é esse valor menos o custo do produto da {fornecedor} no pedido, o mesmo do Pharol.</span>
+          </label>
           <div className="mt-3 overflow-x-auto">
             <table className="w-full border-collapse text-xs">
               <thead><tr>{tab.cabecalho.map((c, i) => <th key={i} className={`border-b border-line px-2 py-1 text-left ${[cPedido, cValor, cData].includes(i) ? "bg-roxo-claro/50" : ""}`}>{c}</th>)}</tr></thead>
@@ -253,7 +288,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
           </div>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             <button type="button" disabled={!linhasLidas.length || enviando} onClick={importar} className="min-h-10 rounded-xl bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50">
-              {enviando ? "Importando…" : `Importar ${linhasLidas.length} pedidos (${brl(linhasLidas.reduce((a, l) => a + l.valor, 0))})`}
+              {enviando ? "Importando…" : `Importar ${linhasLidas.length} pedidos (${menosProduto ? "custo total " : ""}${brl(linhasLidas.reduce((a, l) => a + l.valor, 0))})`}
             </button>
             <span className="text-xs text-muted">
               {tab.linhas.length} linhas no arquivo{foraProc ? `; ${foraProc} fora por não estarem com Processamento = Processado (pendentes, trocas, reembolsados)` : ""}
