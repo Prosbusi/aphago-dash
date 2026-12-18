@@ -4,9 +4,10 @@
 import type { Loja, Secao } from "./financeiro";
 
 /** Cartões virtuais do Nubank: loja de cada um ou ignorar (decidido em 18/12/2026). */
-export const CARTOES: Record<string, { nome: string; store?: Loja; secao?: Secao; ignorar?: boolean }> = {
+// secao/fornecedor/descricao: tudo o que passa no cartão vira esse lançamento sozinho (7326 é só para o frete das canecas).
+export const CARTOES: Record<string, { nome: string; store?: Loja; secao?: Secao; fornecedor?: string; descricao?: string; ignorar?: boolean }> = {
   "5513": { nome: "Familia", store: "aphago" },
-  "7326": { nome: "Camila Frete", store: "aphago" },
+  "7326": { nome: "Camila Frete", store: "aphago", secao: "frete", fornecedor: "Cramos", descricao: "Frete Caneca" },
   "4095": { nome: "Abrasso", store: "abrasso" },
   "2508": { nome: "Cartão 2508", store: "abrasso", secao: "gastos_extras" },
   "4121": { nome: "Pitelli Bot", ignorar: true },

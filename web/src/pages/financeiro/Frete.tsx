@@ -150,10 +150,13 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
     }
   }
 
+  // Reserva INK: só entra pedido com Processamento = "Processado" (fica de fora pendente, troca e reembolsado)
+  const cProc = tab ? tab.cabecalho.findIndex((c) => /^processamento$/i.test(c.normalize("NFD").replace(/[̀-ͯ]/g, "").trim())) : -1;
   const linhasLidas = useMemo(() => {
     if (!tab || cPedido < 0 || cValor < 0) return [];
     const porPedido = new Map<string, { pedido: string; valor: number; data: string | null }>();
     for (const l of tab.linhas) {
+      if (cProc >= 0 && (l[cProc] ?? "").trim().toLowerCase() !== "processado") continue;
       const pedido = normPedido(l[cPedido] ?? "");
       const valor = lerNumero(l[cValor]);
       if (!pedido || valor == null) continue;
@@ -163,7 +166,8 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
       else porPedido.set(pedido, { pedido, valor: Math.abs(valor), data });
     }
     return [...porPedido.values()];
-  }, [tab, cPedido, cValor, cData]);
+  }, [tab, cPedido, cValor, cData, cProc]);
+  const foraProc = tab && cProc >= 0 ? tab.linhas.filter((l) => (l[cProc] ?? "").trim().toLowerCase() !== "processado").length : 0;
 
   async function importar() {
     if (!linhasLidas.length) return;
@@ -217,7 +221,7 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
   return (
     <Card title="Subir planilha de frete do fornecedor">
       <p className="mb-3 mt-1 text-sm text-muted">
-        Para Reserva INK e 3Print: a planilha com o número do pedido da loja e o frete que eles cobraram. Aceita .xlsx, .csv e .ofx. O Pharol acha o pedido nas duas lojas e coloca o frete no mês do pedido.
+        Para Reserva INK e 3Print: a planilha com o número do pedido da loja e o frete que eles cobraram (da Reserva INK, só os pedidos com Processamento = Processado). Aceita .xlsx, .csv e .ofx. O Pharol acha o pedido nas duas lojas e coloca o frete no mês do pedido.
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <label className="sr-only" htmlFor="forn">Fornecedor</label>
@@ -251,7 +255,10 @@ function Importar({ mes, onImportado }: { mes: string; onImportado: () => void }
             <button type="button" disabled={!linhasLidas.length || enviando} onClick={importar} className="min-h-10 rounded-xl bg-ink px-4 text-sm font-semibold text-white disabled:opacity-50">
               {enviando ? "Importando…" : `Importar ${linhasLidas.length} pedidos (${brl(linhasLidas.reduce((a, l) => a + l.valor, 0))})`}
             </button>
-            <span className="text-xs text-muted">{tab.linhas.length} linhas no arquivo{tab.linhas.length !== linhasLidas.length ? "; linhas do mesmo pedido são somadas" : ""}.</span>
+            <span className="text-xs text-muted">
+              {tab.linhas.length} linhas no arquivo{foraProc ? `; ${foraProc} fora por não estarem com Processamento = Processado (pendentes, trocas, reembolsados)` : ""}
+              {tab.linhas.length - foraProc !== linhasLidas.length ? "; linhas do mesmo pedido são somadas" : ""}.
+            </span>
           </div>
         </div>
       )}

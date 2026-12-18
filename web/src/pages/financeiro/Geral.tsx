@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import { Loading } from "../../components/ui";
 import { NOME_PAGAMENTO, NOME_SECAO, SECOES, nomeMes, somaMes, type Linha, type Pagamento, type Secao } from "../../lib/financeiro";
 import { Acordeao, BadgePagamento, LancamentoDialog, Numero, TabelaLinhas, brl, type Rascunho } from "./comum";
@@ -65,7 +66,7 @@ export function FinGeral() {
       <div className="flex flex-col gap-2">
         {SECOES.map((s) => (
           <Acordeao key={s} titulo={NOME_SECAO[s]} sub={`${qtd(s)} ${qtd(s) === 1 ? "item" : "itens"}${s === "frete" ? " · pago − cobrado" : ""}`} total={t.porSecao[s]}>
-            {s === "frete" && <ResumoFrete />}
+            {s === "frete" && <ResumoFrete onLancar={setNovo} />}
             <TabelaLinhas linhas={porSecao(s)} onEditar={setEditando} mostrarLoja={loja === "total"} />
             <div className="border-t border-line px-5 py-2.5">
               <button type="button" onClick={() => setNovo({ secao: s })} className="rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto hover:bg-soft">
@@ -93,22 +94,91 @@ export function FinGeral() {
   );
 }
 
-function ResumoFrete() {
-  const { linhas } = useFin();
+// Frete por fornecedor: o que cobramos do cliente na parte do pedido de cada um × o que pagamos.
+// Reserva INK e 3Print vêm da planilha (aba Frete); Youdraw é lançado à mão (frete médio × pedidos);
+// Cramos (canecas) vem do cartão 7326, que só paga o transporte das canecas (fatura em PDF na Conciliação).
+const FORN_FRETE: { nome: string; origem: string }[] = [
+  { nome: "Reserva INK", origem: "planilha da Reserva INK (aba Frete), só pedidos processados" },
+  { nome: "3Print", origem: "planilha da 3Print (aba Frete)" },
+  { nome: "Youdraw", origem: "lançamento manual: frete médio do período × pedidos" },
+  { nome: "Cramos", origem: "cartão 7326 (fatura em PDF na Conciliação) e recargas da Frenet" },
+];
+
+function ResumoFrete({ onLancar }: { onLancar: (r: Rascunho) => void }) {
+  const { linhas, resumo, lojas } = useFin();
   const frete = linhas.filter((l) => l.secao === "frete");
   const cobrado = -frete.filter((l) => l.valor < 0).reduce((a, l) => a + l.valor, 0);
   const pago = frete.filter((l) => l.valor > 0).reduce((a, l) => a + l.valor, 0);
   const saldo = pago - cobrado;
+  const daVisao = resumo?.lojas.filter((r) => lojas.includes(r.store)) ?? [];
+  const porForn = (nome: string) => {
+    const fs = daVisao.flatMap((r) => r.fornecedores.filter((f) => f.fornecedor === nome));
+    return {
+      cobrado: fs.reduce((a, f) => a + Number(f.frete_cobrado), 0),
+      pedidos: fs.reduce((a, f) => a + Number(f.pedidos), 0),
+      pago: frete.filter((l) => l.valor > 0 && l.fornecedor === nome).reduce((a, l) => a + l.valor, 0),
+    };
+  };
+  const nomes = FORN_FRETE.map((f) => f.nome);
+  const outrosPago = frete.filter((l) => l.valor > 0 && !nomes.includes(l.fornecedor ?? "")).reduce((a, l) => a + l.valor, 0);
+  const outrosCobrado = cobrado - FORN_FRETE.reduce((a, f) => a + porForn(f.nome).cobrado, 0);
   return (
-    <div className="grid grid-cols-1 gap-2 border-b border-line px-5 py-3 sm:grid-cols-3">
-      <div><div className="text-xs text-muted">Cobrado dos clientes</div><div className="font-bold text-bom">{brl(cobrado)}</div></div>
-      <div><div className="text-xs text-muted">Pago aos fornecedores</div><div className="font-bold">{brl(pago)}</div></div>
-      <div><div className="text-xs text-muted">{saldo > 0 ? "Prejuízo com frete" : "Ganho com frete"}</div><div className={`font-bold ${saldo > 0 ? "text-ruim" : "text-bom"}`}>{brl(Math.abs(saldo))}</div></div>
-      {pago === 0 && cobrado > 0 && (
-        <p className="m-0 text-xs font-semibold text-ruim sm:col-span-3">
-          Ainda não há frete pago neste mês: o ganho com frete e o lucro ficam altos até você subir as planilhas (aba Frete) e lançar as recargas da Frenet.
-        </p>
-      )}
+    <div className="border-b border-line px-5 py-3">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+        <div><div className="text-xs text-muted">Cobrado dos clientes</div><div className="font-bold text-bom">{brl(cobrado)}</div></div>
+        <div><div className="text-xs text-muted">Pago aos fornecedores</div><div className="font-bold">{brl(pago)}</div></div>
+        <div><div className="text-xs text-muted">{saldo > 0 ? "Prejuízo com frete" : "Ganho com frete"}</div><div className={`font-bold ${saldo > 0 ? "text-ruim" : "text-bom"}`}>{brl(Math.abs(saldo))}</div></div>
+      </div>
+      <div className="-mx-2 mt-3 overflow-x-auto">
+        <table className="w-full min-w-[560px] border-collapse text-sm">
+          <thead>
+            <tr className="text-left text-xs text-muted">
+              <th className="px-2 py-1.5 font-semibold">Fornecedor</th>
+              <th className="px-2 py-1.5 text-right font-semibold">Cobrado</th>
+              <th className="px-2 py-1.5 text-right font-semibold">Pago</th>
+              <th className="px-2 py-1.5 text-right font-semibold">Diferença</th>
+              <th className="px-2 py-1.5 font-semibold" />
+            </tr>
+          </thead>
+          <tbody>
+            {FORN_FRETE.map((f) => {
+              const v = porForn(f.nome);
+              const dif = v.cobrado - v.pago;
+              return (
+                <tr key={f.nome} className="border-t border-line align-top">
+                  <td className="px-2 py-2">
+                    <div className="font-semibold">{f.nome}</div>
+                    <div className="text-xs text-muted">{f.origem}{v.pedidos ? ` · ${v.pedidos} pedidos no mês` : ""}</div>
+                  </td>
+                  <td className="px-2 py-2 text-right">{brl(v.cobrado)}</td>
+                  <td className="px-2 py-2 text-right">{v.pago ? brl(v.pago) : <span className="text-muted">—</span>}</td>
+                  <td className={`px-2 py-2 text-right font-bold ${!v.pago ? "text-muted" : dif < 0 ? "text-ruim" : "text-bom"}`}>{v.pago ? brl(dif) : "falta o pago"}</td>
+                  <td className="px-2 py-2 text-right">
+                    {f.nome === "Reserva INK" || f.nome === "3Print" ? (
+                      <Link to="/financeiro/frete" className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto no-underline hover:bg-soft">Subir planilha</Link>
+                    ) : f.nome === "Youdraw" ? (
+                      <button type="button" onClick={() => onLancar({ secao: "frete", fornecedor: "Youdraw", descricao: `Frete Youdraw${v.pedidos ? ` (${v.pedidos} pedidos × frete médio)` : ""}` })}
+                        className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto hover:bg-soft">Lançar frete</button>
+                    ) : (
+                      <Link to="/financeiro/conciliacao" className="whitespace-nowrap rounded-lg px-2 py-1 text-[13px] font-semibold text-roxo-texto no-underline hover:bg-soft">Subir fatura</Link>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+            {(Math.abs(outrosCobrado) > 0.5 || outrosPago > 0) && (
+              <tr className="border-t border-line">
+                <td className="px-2 py-2"><div className="font-semibold">Outros</div><div className="text-xs text-muted">demais fornecedores e fretes lançados sem fornecedor</div></td>
+                <td className="px-2 py-2 text-right">{brl(outrosCobrado)}</td>
+                <td className="px-2 py-2 text-right">{outrosPago ? brl(outrosPago) : <span className="text-muted">—</span>}</td>
+                <td className="px-2 py-2 text-right font-bold">{outrosPago ? brl(outrosCobrado - outrosPago) : ""}</td>
+                <td />
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      <p className="mb-0 mt-2 text-xs text-muted">Cobrado = frete pago pelo cliente na parte do pedido de cada fornecedor (pedido com mais de um fornecedor tem o frete dividido pela receita). O ganho só fica certo quando os quatro tiverem o pago.</p>
     </div>
   );
 }
