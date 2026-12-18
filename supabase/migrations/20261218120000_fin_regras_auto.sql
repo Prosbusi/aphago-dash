@@ -16,4 +16,5 @@ insert into public.fin_regras (padrao, acao, secao, descricao, store, fornecedor
   -- Gemini: a fatura do Google Cloud já entra no lucro como custo de IA (Gastos com IA)
   ('GOOGLE CLOUD', 'automatico', 'apps_shopify', 'Google Cloud (Gemini, já entra em Gastos com IA)', null, null, false),
   -- cartão 4121 (Pitelli Bot), fora das lojas
-  ('SUNO', 'ignorar', null, 'Suno (cartão Pitelli Bot, fora das lojas)', null, null, false);
+  ('SUNO', 'ignorar', null, 'Suno (cartão Pitelli Bot, fora das lojas)', null, null, false),
+  ('NUTAG', 'lancar', 'gastos_extras', 'NuTag', 'abrasso', null, true);
