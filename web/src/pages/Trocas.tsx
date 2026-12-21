@@ -112,6 +112,7 @@ export function Trocas() {
   const [busca, setBusca] = useState("");
   const [configurando, setConfigurando] = useState(false);
   const [faltando, setFaltando] = useState<string[]>([]);
+  const [rastreioOk, setRastreioOk] = useState<boolean | null>(null);
   const recarregar = () => setTick((t) => t + 1);
   const selecionada = params.get("id");
 
@@ -125,7 +126,10 @@ export function Trocas() {
 
   useEffect(() => {
     setFaltando([]);
-    chamar<{ faltando: string[] }>({ acao: "permissoes", store }).then((r) => setFaltando(r.faltando.filter((p) => p === "write_orders"))).catch(() => setFaltando([]));
+    setRastreioOk(null);
+    chamar<{ faltando: string[]; rastreio_ok?: boolean }>({ acao: "permissoes", store })
+      .then((r) => { setFaltando(r.faltando.filter((p) => p === "write_orders")); setRastreioOk(r.rastreio_ok ?? null); })
+      .catch(() => setFaltando([]));
   }, [store]);
 
   const contagem = useMemo(() => {
@@ -231,7 +235,7 @@ export function Trocas() {
               ))}
             </div>
             {atual ? (
-              <Detalhe key={atual.id} t={atual} onFechar={() => abrir(null)} onMudou={recarregar} />
+              <Detalhe key={atual.id} t={atual} rastreioOk={rastreioOk} onFechar={() => abrir(null)} onMudou={recarregar} />
             ) : (
               <Card className="hidden lg:block"><Empty>Escolha uma solicitação na lista para ver os detalhes.</Empty></Card>
             )}
@@ -244,7 +248,7 @@ export function Trocas() {
 
 // ------------------------------------------------------------------------------------------------
 
-function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onMudou: () => void }) {
+function Detalhe({ t, rastreioOk, onFechar, onMudou }: { t: Troca; rastreioOk: boolean | null; onFechar: () => void; onMudou: () => void }) {
   const [eventos, setEventos] = useState<Evento[] | null>(null);
   const [fotos, setFotos] = useState<string[]>([]);
   const [aviso, setAviso] = useState<{ ok: boolean; texto: string } | null>(null);
@@ -316,8 +320,13 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
     const extras = [n ? `pedido novo ${n}` : "", r ? "com link de rastreio" : "", rastreioShopify && r ? "e atualizando o rastreio na Shopify (o cliente recebe e-mail)" : ""].filter(Boolean).join(", ");
     if (!window.confirm(`Marcar ${solucao === "troca" ? "a troca" : "o reenvio"} como feito${extras ? ` (${extras})` : ""}? A solicitação fica concluída e o cliente vê isso na consulta do protocolo.`)) return;
     if (r !== (t.rastreio_url ?? "") && !(await atualizar({ rastreio_url: r || null }))) return;
-    if (rastreioShopify && r && !(await rastreioNaShopify())) return; // não conclui se a Shopify recusar
-    if (await atualizar({ ...(n ? { novo_pedido_numero: n } : {}), status: "concluida" }, `${solucao === "troca" ? "Troca" : "Reenvio"} marcado como feito.`)) setNumeroNovo("");
+    // A troca é concluída mesmo se a Shopify recusar o rastreio (o link fica salvo e o cliente vê na consulta).
+    const shopifyOk = rastreioShopify && r && rastreioOk !== false ? await rastreioNaShopify() : true;
+    const feito = `${solucao === "troca" ? "Troca" : "Reenvio"} marcado como feito.`;
+    if (await atualizar({ ...(n ? { novo_pedido_numero: n } : {}), status: "concluida" }, shopifyOk ? feito : undefined)) {
+      setNumeroNovo("");
+      if (!shopifyOk) setAviso({ ok: false, texto: `${feito} O rastreio não foi atualizado na Shopify (veja o histórico), mas o link ficou salvo e o cliente vê na consulta do protocolo.` });
+    }
   }
 
   async function concluirVale() {
@@ -544,15 +553,23 @@ function Detalhe({ t, onFechar, onMudou }: { t: Troca; onFechar: () => void; onM
                       Link de rastreio (opcional)
                       <input className={`${inputCls} font-normal`} value={rastreio} onChange={(e) => setRastreio(e.target.value)} placeholder="https://… (do fornecedor)" />
                     </label>
-                    <button type="button" className={btnSec} disabled={ocupado || !rastreio.trim()} onClick={rastreioNaShopify}
-                      title={`Troca o rastreio do envio do pedido ${t.order_number} na Shopify e a Shopify manda o e-mail de atualização para o cliente`}>
-                      Atualizar rastreio na Shopify
-                    </button>
+                    {rastreioOk !== false && (
+                      <button type="button" className={btnSec} disabled={ocupado || !rastreio.trim()} onClick={rastreioNaShopify}
+                        title={`Troca o rastreio do envio do pedido ${t.order_number} na Shopify e a Shopify manda o e-mail de atualização para o cliente`}>
+                        Atualizar rastreio na Shopify
+                      </button>
+                    )}
                   </div>
-                  <label className="mt-3 flex items-center gap-2 text-[13px] font-semibold">
-                    <input type="checkbox" checked={rastreioShopify} disabled={!rastreio.trim()} onChange={(e) => setRastreioShopify(e.target.checked)} />
-                    Ao finalizar, atualizar o rastreio no pedido {t.order_number} da Shopify e avisar o cliente por e-mail
-                  </label>
+                  {rastreioOk === false ? (
+                    <p className="m-0 mt-2 text-[12px] text-muted">
+                      Atualizar o rastreio direto na Shopify ainda não está liberado: falta a permissão de envios no app da loja. O link fica salvo aqui e o cliente vê na consulta do protocolo.
+                    </p>
+                  ) : (
+                    <label className="mt-3 flex items-center gap-2 text-[13px] font-semibold">
+                      <input type="checkbox" checked={rastreioShopify} disabled={!rastreio.trim()} onChange={(e) => setRastreioShopify(e.target.checked)} />
+                      Ao finalizar, atualizar o rastreio no pedido {t.order_number} da Shopify e avisar o cliente por e-mail
+                    </label>
+                  )}
                   {t.rastreio_shopify_em && <p className="m-0 mt-1 text-[12px] text-bom">✓ Rastreio já atualizado na Shopify em {new Date(t.rastreio_shopify_em).toLocaleString("pt-BR")}.</p>}
                   <div className="mt-3">
                     <button type="button" className={`${btnPrim} min-h-11 px-5`} disabled={ocupado} onClick={concluirManual}>
