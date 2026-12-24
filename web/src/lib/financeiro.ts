@@ -283,7 +283,7 @@ export function linhasAutomaticas(r: ResumoLoja, todas: ResumoLoja[], mes: strin
   const plat = r.plataformas ?? {};
   // Marketing: plataformas de anúncio, imposto do Meta e custos fixos (Ajustes)
   add("marketing", "meta", "Meta Ads", plat.meta ?? mk.meta, "cartao", { canal: "meta" });
-  add("marketing", "imposto_meta", "Imposto do Meta (13,82%)", mk.imposto_meta, "cartao", { canal: "imposto_meta", obs: "13,82% sobre o gasto no Meta." });
+  add("marketing", "imposto_meta", "Imposto do Meta (13,82%)", mk.imposto_meta, "cartao", { canal: "imposto_meta", obs: "13,82% sobre o gasto no Meta (cobrado pela Meta desde 01/01/2026)." });
   add("marketing", "google", "Google Ads", plat.google ?? mk.google, "cartao", { canal: "google" });
   for (const [p, v] of Object.entries(plat)) {
     if (p === "meta" || p === "google") continue;
