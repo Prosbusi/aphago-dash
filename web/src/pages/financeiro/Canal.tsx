@@ -97,7 +97,7 @@ export function FinCanal() {
           </table>
         </div>
         <p className="mb-0 mt-3 text-xs text-muted">
-          Mesma conta das outras telas: gasto das plataformas de anúncio, imposto do Meta (13,82%), e-mail, push e outros custos de Ajustes divididos por dia, mais os lançamentos de marketing do Financeiro pelo canal escolhido.
+          Mesma conta das outras telas: gasto das plataformas de anúncio, imposto do Meta (13,82%, desde 01/01/2026), e-mail, push e outros custos de Ajustes divididos por dia, mais os lançamentos de marketing do Financeiro pelo canal escolhido.
         </p>
       </Card>
     </>

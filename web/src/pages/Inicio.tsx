@@ -51,7 +51,7 @@ function Quadro({ valor, nome, ajuda, variacao, inverter = false, tom = "neutro"
 const AJUDA = {
   vendido: "Pedidos pagos no dia do pedido, menos os estornos feitos no período (no dia em que aconteceram).",
   pedidos: "Pedidos pagos no período e, entre parênteses, a quantidade de itens vendidos.",
-  marketing: "Meta + imposto do Meta (13,82%) + Google + outras plataformas + e-mail + push + outros custos cadastrados em Ajustes.",
+  marketing: "Meta + imposto do Meta (13,82%, desde 01/01/2026) + Google + outras plataformas + e-mail + push + outros custos cadastrados em Ajustes.",
   lucro: "Vendas − custo dos produtos − marketing (já com o imposto do Meta) − custo de IA − gateway − apps − imposto.\nGateway: taxa da Appmax calculada pedido a pedido (cartão 3,49% sobre o valor com juros do parcelamento + R$ 0,99; Pix 0,98%; boleto R$ 3,49 + R$ 0,99) + o que for lançado em Gateways no Financeiro.\nApps e imposto: o valor lançado no Financeiro naquele mês (Apps Shopify e Impostos); sem lançamento, a estimativa (apps 5% das vendas, imposto 14% do lucro bruto).\nIA: gerações do dia × custo por geração; hoje é atualizado na hora e o dia fechado não muda mais.",
 };
 
